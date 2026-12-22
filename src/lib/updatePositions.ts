@@ -1,0 +1,79 @@
+import "server-only";
+import * as groww from "./groww";
+import { errMessage } from "./http";
+import { history } from "./market";
+import { mutate, read } from "./store";
+import { todayIST } from "./dates";
+import { evaluate, istStamp, type TradeUpdate } from "./trades";
+import type { Candle } from "./types";
+
+const DAY = 864e5;
+
+export interface UpdateResult {
+  updated: number; closed: number; filled: number; expired: number;
+  missing: string[]; source: "groww" | "yahoo" | "none"; growwNote: string | null; at: string;
+}
+
+// Kept on globalThis: the background refresh and the API routes load this module separately.
+const g = globalThis as unknown as { __pdLast?: UpdateResult | null; __pdRunning?: Promise<UpdateResult> | null };
+
+
+/** The most recent update, whether started by you or by the background refresh. */
+export const lastUpdate = () => g.__pdLast ?? null;
+
+/**
+ * Check every open trade and pending order against the latest prices and close or fill any that
+ * reached their levels. Daily bars come from Yahoo (a few minutes delayed during market hours);
+ * with Groww connected, the last 29 days use 5-minute bars and Groww's last traded price.
+ * Overlapping calls share one run.
+ */
+export function updatePositions(): Promise<UpdateResult> {
+  g.__pdRunning ??= run().then((r) => (g.__pdLast = r)).finally(() => { g.__pdRunning = null; });
+  return g.__pdRunning;
+}
+
+async function run(): Promise<UpdateResult> {
+  const open = (await read()).trades.filter((t) => t.status === "open" || t.status === "pending");
+  if (!open.length) return ({ updated: 0, closed: 0, filled: 0, expired: 0, missing: [], source: "none", growwNote: null, at: istStamp() });
+  const symbols = [...new Set(open.map((t) => t.symbol))];
+  const daily = new Map<string, Candle[]>();
+  const intra = new Map<string, Candle[]>();
+  let ltps: Record<string, number> = {};
+  const missing: string[] = [];
+  let growwNote: string | null = null;
+
+  await Promise.all(symbols.map(async (s) => {
+    try { daily.set(s, await history(s, 400)); } catch { missing.push(s.replace(/\.(NS|BO)$/, "")); }
+  }));
+
+  if ((await groww.configuredSource()) != null) {
+    try {
+      const nse = symbols.filter((s) => s.endsWith(".NS")).map((s) => s.slice(0, -3));
+      ltps = await groww.ltp(nse, "NSE");
+      for (const s of symbols.filter((x) => x.endsWith(".NS"))) {
+        const earliest = Math.min(...open.filter((o) => o.symbol === s).map((o) => Date.parse(o.openedOn + "T00:00:00+05:30")));
+        intra.set(s, await groww.candles(s.slice(0, -3), Math.max(earliest, Date.now() - 29 * DAY), Date.now(), "5minute", "NSE"));
+      }
+    } catch (e) {
+      growwNote = errMessage(e);
+    }
+  }
+
+  const counts = await mutate((db) => {
+    let updated = 0, closed = 0, filled = 0, expired = 0;
+    for (const t of db.trades) {
+      if ((t.status !== "open" && t.status !== "pending") || !daily.has(t.symbol)) continue;
+      const u: TradeUpdate | null = evaluate(t, daily.get(t.symbol)!, intra.get(t.symbol) ?? null, ltps[t.ticker] ?? null);
+      if (!u) continue;
+      // Today's daily bar is the latest price so far: label it with the time it was fetched.
+      if (u.lastChecked === todayIST()) u.lastChecked = istStamp();
+      if (t.status === "pending" && u.fillPrice != null) filled++;
+      Object.assign(t, u);
+      updated++;
+      if (u.status === "closed") closed++;
+      if (u.status === "cancelled") expired++;
+    }
+    return { updated, closed, filled, expired };
+  });
+  return ({ ...counts, missing, source: intra.size ? "groww" : "yahoo", growwNote, at: istStamp() });
+}
