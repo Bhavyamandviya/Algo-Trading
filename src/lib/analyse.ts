@@ -1,6 +1,7 @@
 import "server-only";
 import { z } from "zod";
-import { research } from "./claude";
+import { canSearchWeb, research } from "./ai";
+import { corporateActions, resultsFor, stockNews } from "./feeds";
 import { flowRows, snapshot, sma, techRows, techScore, type TechSnapshot } from "./indicators";
 import { fundamentals, history, resolveSymbol } from "./market";
 import { todayIST } from "./dates";
@@ -71,6 +72,15 @@ export async function analyse(input: string, exchange: "NSE" | "BSE", horizon: H
   const prev = candles[candles.length - 2]?.close;
   const name = fund?.name ?? ticker;
   const price = liveQ?.price ?? s.price;
+  const web = canSearchWeb();
+  // Free data for every provider; it's all a model without web search has to go on.
+  const [headlines, results, actions] = await Promise.all([
+    stockNews(ticker, name).catch(() => []),
+    resultsFor([ticker]).catch(() => ({ events: [] })),
+    corporateActions(60).catch(() => []),
+  ]);
+  const resultDate = results.events[0];
+  const myActions = actions.filter((a) => a.symbol === ticker);
 
   const fmtRows = (rows: { label: string; value: string; note?: string }[]) => rows.map((r) => `- ${r.label}: ${r.value}${r.note ? ` (${r.note})` : ""}`).join("\n");
 
@@ -88,7 +98,13 @@ Fundamentals from Yahoo Finance:
 ${fund ? fmtRows(fund.rows) : "(unavailable)"}
 Sector: ${fund?.sector || "?"} / ${fund?.industry || "?"}. Next earnings (estimate): ${fund?.nextEarnings ?? "unknown"}. Last ex-dividend: ${fund?.exDividend ?? "unknown"}.
 
-Search the web, then return JSON with exactly these keys:
+Free data gathered just now:
+- Results board meeting: ${resultDate ? `${resultDate.date} (${resultDate.source === "BSE" ? "announced on BSE" : "Yahoo estimate"})` : "none announced"}
+- Corporate actions in the next 60 days: ${myActions.length ? myActions.map((a) => `${a.exDate} ${a.purpose}`).join("; ") : "none listed on BSE"}
+- Headlines from the last 3 days (Google News):
+${headlines.length ? headlines.map((h, i) => `  ${i + 1}. [${h.time?.slice(0, 10) ?? "?"}] ${h.title} (${h.source})`).join("\n") : "  (none found)"}
+
+${web ? "Search the web, then return" : "Using only the data above and your general knowledge (no browsing), return"} JSON with exactly these keys:
 {
  "bias": "Bullish|Bearish|Neutral|Mixed",
  "fundamentalScore": 0-100,
@@ -100,7 +116,7 @@ Search the web, then return JSON with exactly these keys:
  "patterns": ["chart or candlestick patterns you can infer from the indicator data, e.g. breakout above 20-day high, pullback to 50 DMA, bearish divergence"],
  "catalysts": ["upcoming dated events: results date, board meeting, dividend record date, AGM, sector or policy events"],
  "sentiment": "Positive|Negative|Neutral|Mixed",
- "news": [{"date","headline","impact":"Positive|Negative|Neutral","url"}] (4-6 recent, most relevant first),
+ "news": [{"date","headline","impact":"Positive|Negative|Neutral","url"}] (4-6 recent, most relevant first${web ? "" : "; choose only from the numbered headlines above and copy each headline exactly; url may be null"}),
  "peers": [{"name","pe","roe","chg1y"}] (3-4 closest listed Indian peers),
  "setup": {"entry","stop","target","rationale"} — a hypothetical paper-trade plan for this holding period using the real levels above (moving averages, 20-day range, pivots, ATR ${s.atr?.toFixed(2) ?? "?"}). Entry within a few % of ${s.price.toFixed(2)}. For a long, stop < entry < target. ${horizon === "intraday"
     ? `A bearish intraday view may be a short (stop above entry, target below). Use ${intra ? "VWAP, the opening range, the previous day's high/low and" : ""} pivot levels, and about 0.5× ATR for the stop.`
@@ -108,12 +124,14 @@ Search the web, then return JSON with exactly these keys:
 }`;
 
   let ai: z.infer<typeof AiSchema> | null = null;
-  let sources: Analysis["sources"] = [];
+  let sources: Analysis["sources"] = headlines.filter((h) => h.url.startsWith("https://")).map((h) => ({ title: `${h.title} (${h.source})`, url: h.url }));
   let aiError: string | undefined;
+  let researchBy: string | undefined;
   try {
     const r = await research(AiSchema, prompt, { maxSearches: 8 });
     ai = r.data;
-    sources = r.sources.filter((x) => x.url.startsWith("https://")).slice(0, 12);
+    researchBy = r.by;
+    sources = [...r.sources.filter((x) => x.url.startsWith("https://")), ...sources].slice(0, 14);
   } catch (e) {
     aiError = e instanceof Error ? e.message : String(e);
   }
@@ -142,7 +160,14 @@ Search the web, then return JSON with exactly these keys:
     view: ai?.view ?? "", patterns: ai?.patterns ?? [],
     catalysts: [...(fund?.nextEarnings && !(ai?.catalysts ?? []).some((c) => /result|earning/i.test(c)) ? [`Quarterly results (Yahoo estimate): ${fund.nextEarnings}`] : []), ...(ai?.catalysts ?? [])],
     sentiment: ai?.sentiment ?? "",
-    news: (ai?.news ?? []).map((n) => ({ ...n, url: n.url && n.url.startsWith("https://") ? n.url : undefined })),
+    news: ai?.news?.length
+      ? ai.news.map((n) => {
+        const match = headlines.find((h) => h.title.toLowerCase() === n.headline.toLowerCase());
+        const url = n.url?.startsWith("https://") ? n.url : match?.url;
+        return { ...n, url: url ?? undefined };
+      })
+      : headlines.slice(0, 6).map((h) => ({ date: h.time?.slice(0, 10) ?? "", headline: h.title, impact: "Neutral", url: h.url })),
+    researchBy,
     peers: ai?.peers ?? [],
     setup,
     sources,

@@ -3,7 +3,9 @@ import Anthropic from "@anthropic-ai/sdk";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import type { z } from "zod";
 
-const client = new Anthropic();
+// Created on first use, so the app runs without an Anthropic key when OpenRouter is used.
+let _client: Anthropic | null = null;
+const client = () => (_client ??= new Anthropic());
 const MODEL = process.env.CLAUDE_MODEL || "claude-opus-5-5";
 const EFFORT = (process.env.CLAUDE_EFFORT || "medium") as "low" | "medium" | "high" | "xhigh" | "max";
 
@@ -14,6 +16,7 @@ Be specific and concise. If you can't find something, use null or an empty list 
 Your final message must be a single JSON object matching the requested shape, with no prose before or after it.`;
 
 export class ClaudeError extends Error {}
+export const claudeKeyLooksValid = () => /^sk-ant-/.test(process.env.ANTHROPIC_API_KEY ?? "");
 
 export interface Source { title: string; url: string }
 
@@ -21,14 +24,14 @@ export interface Source { title: string; url: string }
  * Run one research request with web search and return validated JSON.
  * Handles pause_turn continuations and repairs malformed JSON with a structured-output call.
  */
-export async function research<S extends z.ZodType>(schema: S, prompt: string, opts: { maxSearches?: number } = {}): Promise<{ data: z.infer<S>; sources: Source[] }> {
+export async function claudeResearch<S extends z.ZodType>(schema: S, prompt: string, opts: { maxSearches?: number } = {}): Promise<{ data: z.infer<S>; sources: Source[] }> {
   const messages: Anthropic.Beta.BetaMessageParam[] = [{ role: "user", content: prompt }];
   const sources = new Map<string, string>();
   let text = "";
 
   try {
     for (let turn = 0; turn < 6; turn++) {
-      const stream = client.beta.messages.stream({
+      const stream = client().beta.messages.stream({
         model: MODEL,
         max_tokens: 32000,
         betas: ["server-side-fallback-2026-07-01"],
@@ -83,7 +86,7 @@ function parseJson<S extends z.ZodType>(schema: S, text: string): z.infer<S> | n
 async function repair<S extends z.ZodType>(schema: S, text: string): Promise<z.infer<S>> {
   if (!text.trim()) throw new ClaudeError("Claude returned an empty answer. Try again.");
   try {
-    const r = await client.messages.parse({
+    const r = await client().messages.parse({
       model: MODEL,
       max_tokens: 16000,
       output_config: { effort: "low", format: zodOutputFormat(schema) },

@@ -1,6 +1,7 @@
 import "server-only";
 import { z } from "zod";
-import { research } from "./claude";
+import { canSearchWeb, research } from "./ai";
+import { corporateActions, marketNews, stockNews, upcomingResults } from "./feeds";
 import { addDays, todayIST } from "./dates";
 import { snapshot, techScore } from "./indicators";
 import { fundamentals, history } from "./market";
@@ -25,8 +26,13 @@ const RankSchema = z.object({
 });
 
 export async function discover(weekStart: string, watchlist: string[], findNew: boolean) {
-  const prompt = `Today is ${todayIST()} (IST). Search the web for the Indian stock market outlook for the week ${weekStart} to ${addDays(weekStart, 4)}: key events (RBI, economic data, F&O expiry, global cues, FII flows) and the main companies announcing quarterly results or with major news that week.
-${findNew ? `Pick up to 8 NSE-listed stocks NOT in this list that are worth watching that week because of results, major news or strong technical setups: ${watchlist.join(", ") || "(none)"}.` : "Return an empty stocks list."}
+  const weekEnd = addDays(weekStart, 4);
+  const [news, results] = await Promise.all([marketNews().catch(() => ({ items: [] })), upcomingResults().catch(() => [])]);
+  const prompt = `Today is ${todayIST()} (IST). ${canSearchWeb() ? "Search the web for" : "Using the data below and your general knowledge (no browsing), give"} the Indian stock market outlook for the week ${weekStart} to ${weekEnd}: key events (RBI, economic data, F&O expiry, global cues, FII flows) and the main companies announcing quarterly results or with major news that week.
+Results board meetings announced on BSE for that week: ${results.filter((r) => r.date >= weekStart && r.date <= weekEnd).map((r) => `${r.symbol} ${r.date}`).join(", ") || "none listed"}.
+Latest market headlines (ET, Moneycontrol, Google News):
+${news.items.slice(0, 25).map((n) => `- ${n.title}`).join("\n") || "(none)"}
+${findNew ? `Pick up to 8 NSE-listed stocks NOT in this list that are worth watching that week because of results, major news or strong technical setups${canSearchWeb() ? "" : " (prefer stocks named in the data above)"}: ${watchlist.join(", ") || "(none)"}.` : "Return an empty stocks list."}
 Return JSON: {"outlook":"2-3 sentences","stocks":[{"ticker":"NSE symbol","why":"short"}]}`;
   const { data } = await research(DiscoverSchema, prompt, { maxSearches: 6 });
   return { outlook: data.outlook, found: [...new Set(data.stocks.map((s) => cleanSymbol(s.ticker)).filter((t) => t && !watchlist.includes(t)))] };
@@ -56,10 +62,20 @@ export async function rankChunk(weekStart: string, items: { ticker: string; sour
   const tech = (await Promise.all(items.map((i) => techFor(i.ticker)))).filter((t): t is Tech => t != null);
   const missing = items.filter((i) => !tech.some((t) => t.ticker === i.ticker)).map((i) => i.ticker);
   if (!tech.length) return { stocks: [], missing };
+  const [results, actions, heads] = await Promise.all([
+    upcomingResults().catch(() => []),
+    corporateActions(30).catch(() => []),
+    Promise.all(tech.map((t) => stockNews(t.ticker, t.name).catch(() => []))),
+  ]);
   const prompt = `You are preparing a PAPER-TRADING plan for the Indian stock market week ${weekStart} to ${addDays(weekStart, 4)}. Today is ${todayIST()} (IST).
-Real technical data from daily prices (treat as correct):
-${tech.map((t) => `- ${t.ticker} (${t.name}) at ₹${t.price.toFixed(2)}: ${t.summary}. Technical score ${t.score}/100. Yahoo's next-results estimate: ${t.nextEarnings ?? "unknown"}.`).join("\n")}
-For each stock, search the web for the confirmed upcoming results date or board meeting (or dividend record date, AGM, other scheduled event), and the most important recent news.
+Real data (treat as correct):
+${tech.map((t, i) => {
+    const r = results.find((x) => x.symbol === t.ticker);
+    const a = actions.filter((x) => x.symbol === t.ticker).map((x) => `${x.exDate} ${x.purpose}`).join("; ");
+    const h = heads[i].slice(0, 5).map((n) => `"${n.title}"`).join(" | ");
+    return `- ${t.ticker} (${t.name}) at ₹${t.price.toFixed(2)}: ${t.summary}. Technical score ${t.score}/100. Results meeting on BSE: ${r?.date ?? "none announced"}; Yahoo estimate: ${t.nextEarnings ?? "unknown"}. Corporate actions: ${a || "none"}. Headlines, last 3 days: ${h || "none"}.`;
+  }).join("\n")}
+${canSearchWeb() ? "For each stock, search the web for the confirmed upcoming results date or board meeting (or dividend record date, AGM, other scheduled event), and the most important recent news." : "Use only these facts for dates and news; don't invent any."}
 Then:
 - focusScore 0-100: how much attention it needs next week. Results or big events that week, fresh news, price at a breakout or breakdown level, and unusual volume all raise it.
 - horizon: the ONE holding period its technical and fundamental picture fits best: "intraday" (liquid, volatile, near a trigger level), "1-3m" (clear swing setup), "4-6m" (developing positional trend), "6-12m" (solid trend with improving fundamentals), "1y+" (quality business for long-term holding).

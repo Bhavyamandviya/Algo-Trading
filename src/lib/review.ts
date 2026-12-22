@@ -1,6 +1,8 @@
 import "server-only";
 import { z } from "zod";
-import { research } from "./claude";
+import { canSearchWeb, research } from "./ai";
+import { marketNews } from "./feeds";
+import { history } from "./market";
 import { addDays, todayIST } from "./dates";
 import { factorRows, weekStats } from "./stats";
 import { pnl, rMultiple, side } from "./trades";
@@ -26,8 +28,21 @@ export async function writeReview(trades: Trade[], monday: string, settings: Set
     bias: t.bias, scores: t.scores, thesis: t.thesis,
     keySignals: Object.fromEntries(Object.entries(t.signals ?? {}).map(([k, rows]) => [k, (rows ?? []).slice(0, 8).map((s) => `${s.label}: ${s.value} (${s.signal})`)])),
   });
+  // Free market context for every provider: index moves for the week (Yahoo) and recent headlines.
+  const weekMove = async (sym: string, label: string) => {
+    const bars = await history(sym, 30);
+    const before = bars.filter((b) => b.date < monday).at(-1), inWeek = bars.filter((b) => b.date >= monday && b.date <= addDays(monday, 6));
+    const end = inWeek.at(-1);
+    return before && end ? `${label} ${before.close.toFixed(0)} → ${end.close.toFixed(0)} (${(((end.close - before.close) / before.close) * 100).toFixed(2)}%)` : `${label}: no data`;
+  };
+  const [moves, news] = await Promise.all([
+    Promise.all([weekMove("^NSEI", "Nifty 50"), weekMove("^BSESN", "Sensex"), weekMove("^NSEBANK", "Bank Nifty")]).catch(() => []),
+    marketNews().catch(() => ({ items: [] })),
+  ]);
   const prompt = `You are a trading coach reviewing a learner's PAPER trades on the Indian stock market for the week ${monday} to ${addDays(monday, 4)}. Today is ${todayIST()}.
-Search the web for how Nifty 50, Sensex and the relevant sectors moved that week and the main market events (RBI, FII/DII flows, global cues, results).
+Index moves that week (real data): ${moves.join("; ") || "unavailable"}.
+Recent market headlines: ${news.items.slice(0, 15).map((n) => `"${n.title}"`).join(" | ") || "none"}.
+${canSearchWeb() ? "Search the web for how the relevant sectors moved that week and the main market events (RBI, FII/DII flows, global cues, results)." : "Use only these facts for what happened in the market; don't invent events."}
 Judge each trade: did the thesis play out? Was a loss due to a bad idea, a poor entry or stop placement, or normal market noise? Which signals (technical, fundamental, money flow, bias, holding period) were reliable and which misled? Was risk managed well (virtual capital ₹${settings.capital}, risk ${settings.riskPct}% per trade)?
 Week summary: ${ws.taken} taken, ${ws.closed.length} closed, win rate ${ws.winRate ?? "n/a"}%, P&L ₹${Math.round(ws.pl)}.
 This week's trades: ${JSON.stringify(ws.trades.map(slim))}

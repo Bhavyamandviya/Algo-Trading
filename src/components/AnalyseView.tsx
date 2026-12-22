@@ -78,13 +78,13 @@ export default function AnalyseView() {
     if (!query.trim()) return;
     setBusy(true);
     setAddMsg("");
-    setStatus({ msg: `Researching ${query.toUpperCase()}: fetching prices, computing indicators, then Claude searches the web. About a minute…` });
+    setStatus({ msg: `Researching ${query.toUpperCase()}: fetching prices, computing indicators, then the AI researches it. About a minute…` });
     try {
       const r = await api<Analysis>("/api/analyse", { method: "POST", json: { query, exchange: ex, horizon: h } });
       setA(r);
       setForm({ entry: String(r.setup.entry), stop: String(r.setup.stop), target: String(r.setup.target), qty: "", thesis: [r.setup.rationale, r.view].filter(Boolean).join(" ") });
       setStatus(r.aiError
-        ? { msg: `Prices and indicators loaded, but Claude's research failed: ${r.aiError}`, err: true }
+        ? { msg: `Prices and indicators loaded, but the AI research failed: ${r.aiError}`, err: true }
         : { msg: `Analysis for ${r.name} ready. Check the sources before you trade on paper.` });
     } catch (e) {
       setStatus({ msg: (e as Error).message, err: true });
@@ -134,7 +134,7 @@ export default function AnalyseView() {
           <ol className="pts">
             <li>Type an NSE symbol or company name and pick how long you&apos;d hold.</li>
             <li>Real daily prices from Yahoo Finance give the chart, moving averages, RSI, MACD, money flow index and pivots. With Groww connected you also get the live price, order book, VWAP and a 5-minute chart.</li>
-            <li>Claude searches the web for fundamentals, FII/DII and promoter holding, news, peers and upcoming results, then suggests a paper-trade setup.</li>
+            <li>The AI (Claude with web search, or a free model fed with BSE results and Google News headlines) adds fundamentals, money flow, news, peers and upcoming results, then suggests a paper-trade setup.</li>
             <li>Adjust the levels, write why you&apos;re taking it, and place a paper order. It becomes a trade only when real prices reach your entry.</li>
           </ol>
         </section>
@@ -264,7 +264,7 @@ export default function AnalyseView() {
           </section>
           {a.sources.length > 0 && (
             <section className="panel">
-              <h2>Sources Claude used</h2>
+              <h2>Sources {a.researchBy && <span className="meta">research by {a.researchBy}</span>}</h2>
               <ul className="pts">{a.sources.map((x) => <li key={x.url}><a href={x.url} target="_blank" rel="noopener noreferrer">{x.title || x.url}</a></li>)}</ul>
             </section>
           )}

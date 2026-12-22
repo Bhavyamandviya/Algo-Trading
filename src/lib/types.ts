@@ -97,6 +97,7 @@ export interface Analysis {
   setup: Setup;
   sources: { title: string; url: string }[];
   aiError?: string;
+  researchBy?: string;
   live?: LiveQuote;
   intraday?: IntradayView;
   growwError?: string;
