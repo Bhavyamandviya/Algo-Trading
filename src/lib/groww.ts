@@ -1,7 +1,5 @@
 import "server-only";
 import { createHash } from "crypto";
-import { promises as fs } from "fs";
-import path from "path";
 import { totp } from "./totp";
 import type { Candle, LiveQuote } from "./types";
 
@@ -12,7 +10,8 @@ import type { Candle, LiveQuote } from "./types";
  */
 const BASE = "https://api.groww.in";
 const READ_ONLY = [/^\/v1\/live-data\/quote$/, /^\/v1\/live-data\/ltp$/, /^\/v1\/historical\/candles$/];
-const TOKEN_FILE = path.join(process.cwd(), "data", "groww.json");
+// Saved with the app data (Redis when configured, else data/groww.json).
+import { kvGet, kvSet } from "./store";
 
 export class GrowwError extends Error {
   constructor(message: string, public auth = false) { super(message); }
@@ -31,7 +30,7 @@ function next6amIST(from = Date.now()) {
 
 async function readPasted(): Promise<Cached | null> {
   try {
-    const j = JSON.parse(await fs.readFile(TOKEN_FILE, "utf8")) as { token?: string; savedAt?: number };
+    const j = JSON.parse((await kvGet("groww")) ?? "null") as { token?: string; savedAt?: number };
     if (!j.token || !j.savedAt) return null;
     const expiresAt = next6amIST(j.savedAt);
     return expiresAt > Date.now() ? { token: j.token, expiresAt, source: "pasted" } : null;
@@ -41,13 +40,12 @@ async function readPasted(): Promise<Cached | null> {
 }
 
 export async function savePastedToken(token: string) {
-  await fs.mkdir(path.dirname(TOKEN_FILE), { recursive: true });
-  await fs.writeFile(TOKEN_FILE, JSON.stringify({ token: token.trim(), savedAt: Date.now() }));
+  await kvSet("groww", JSON.stringify({ token: token.trim(), savedAt: Date.now() }));
   cached = null;
 }
 
 export async function clearPastedToken() {
-  await fs.rm(TOKEN_FILE, { force: true });
+  await kvSet("groww", null);
   cached = null;
 }
 

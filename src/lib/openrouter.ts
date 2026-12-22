@@ -11,7 +11,7 @@ import type { z } from "zod";
  */
 export const COMPAT = {
   openrouter: { name: "OpenRouter", base: "https://openrouter.ai/api/v1", keyEnv: "OPENROUTER_API_KEY", models: ["z-ai/glm-5.3:free", "google/gemma-4-31b-it:free", "openrouter/free"] },
-  gemini: { name: "Google Gemini", base: "https://generativelanguage.googleapis.com/v1beta/openai", keyEnv: "GEMINI_API_KEY", models: [] as string[] },
+  gemini: { name: "Google Gemini", base: "https://generativelanguage.googleapis.com/v1beta/openai", keyEnv: "GEMINI_API_KEY", models: ["gemini-3.5-flash", "gemini-flash-lite-latest", "gemini-3.1-flash-lite"] },
   groq: { name: "Groq", base: "https://api.groq.com/openai/v1", keyEnv: "GROQ_API_KEY", models: [] as string[] },
   deepseek: { name: "DeepSeek", base: "https://api.deepseek.com/v1", keyEnv: "DEEPSEEK_API_KEY", models: ["deepseek-chat"] },
   cerebras: { name: "Cerebras", base: "https://api.cerebras.ai/v1", keyEnv: "CEREBRAS_API_KEY", models: [] as string[] },
@@ -59,34 +59,44 @@ async function chat(id: CompatId, messages: Msg[]): Promise<{ text: string; mode
   const p = COMPAT[id];
   const key = process.env[p.keyEnv];
   if (!key) throw new CompatError(`No ${p.name} key found. Add ${p.keyEnv} to .env and restart the app.`);
-  const [model, ...fallbacks] = await modelsFor(id, key);
-  let r: Response;
-  try {
-    r = await fetch(`${p.base}/chat/completions`, {
-      method: "POST",
-      headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json", ...(id === "openrouter" ? { "X-Title": "Paper Desk" } : {}) },
-      body: JSON.stringify({
-        model, messages, temperature: 0.2, response_format: { type: "json_object" },
-        ...(id === "openrouter" && fallbacks.length ? { models: [model, ...fallbacks] } : {}),
-      }),
-      signal: AbortSignal.timeout(240e3),
-    });
-  } catch (e) {
-    throw new CompatError(e instanceof Error && e.name === "TimeoutError" ? `${p.name} took too long to answer. Try again.` : `Couldn't reach ${p.name}. Check your internet connection.`);
+  const models = await modelsFor(id, key);
+  // OpenRouter falls back between models itself; for the others, try the next model when one is busy or gone.
+  const tries = id === "openrouter" ? [models[0]] : models;
+  let lastErr: CompatError | null = null;
+  for (const model of tries) {
+    let r: Response;
+    try {
+      r = await fetch(`${p.base}/chat/completions`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json", ...(id === "openrouter" ? { "X-Title": "Paper Desk" } : {}) },
+        body: JSON.stringify({
+          model, messages, temperature: 0.2, response_format: { type: "json_object" },
+          ...(id === "openrouter" && models.length > 1 ? { models } : {}),
+        }),
+        signal: AbortSignal.timeout(150e3),
+      });
+    } catch (e) {
+      lastErr = new CompatError(e instanceof Error && e.name === "TimeoutError" ? `${p.name} took too long to answer. Try again.` : `Couldn't reach ${p.name}. Check your internet connection.`);
+      continue;
+    }
+    const j = (await r.json().catch(() => null)) as ChatResponse | ChatResponse[] | null;
+    const body = Array.isArray(j) ? j[0] : j; // Gemini wraps errors in an array
+    if (!r.ok || body?.error) {
+      const err = body?.error;
+      const msg = (typeof err === "string" ? err : err?.message) ?? `HTTP ${r.status}`;
+      if (r.status === 401 || r.status === 403) throw new CompatError(`${p.name} rejected the key (${msg}). Check ${p.keyEnv} in .env.`);
+      if (r.status === 402) throw new CompatError(`${p.name} says this needs credits or a paid plan: ${msg}`);
+      lastErr = new CompatError(r.status === 429
+        ? `${p.name} free-tier rate limit reached (${msg}). Wait a minute, or try again tomorrow if the daily cap is used up.`
+        : `${p.name} error: ${msg}`);
+      if ([404, 429, 500, 502, 503, 504].includes(r.status)) continue;
+      throw lastErr;
+    }
+    const text = body?.choices?.[0]?.message?.content ?? "";
+    if (!text.trim()) { lastErr = new CompatError(`${p.name} returned an empty answer. Try again.`); continue; }
+    return { text, model: body?.model ?? model };
   }
-  const j = (await r.json().catch(() => null)) as ChatResponse | ChatResponse[] | null;
-  const body = Array.isArray(j) ? j[0] : j; // Gemini sometimes wraps errors in an array
-  if (!r.ok || body?.error) {
-    const err = body?.error;
-    const msg = (typeof err === "string" ? err : err?.message) ?? `HTTP ${r.status}`;
-    if (r.status === 401 || r.status === 403) throw new CompatError(`${p.name} rejected the key (${msg}). Check ${p.keyEnv} in .env.`);
-    if (r.status === 402) throw new CompatError(`${p.name} says this needs credits or a paid plan: ${msg}`);
-    if (r.status === 429) throw new CompatError(`${p.name} free-tier rate limit reached (${msg}). Wait a minute, or try again tomorrow if the daily cap is used up.`);
-    throw new CompatError(`${p.name} error: ${msg}`);
-  }
-  const text = body?.choices?.[0]?.message?.content ?? "";
-  if (!text.trim()) throw new CompatError(`${p.name} returned an empty answer. Try again.`);
-  return { text, model: body?.model ?? model };
+  throw lastErr ?? new CompatError(`${p.name} didn't answer. Try again.`);
 }
 
 function extract(text: string): unknown {
@@ -99,13 +109,14 @@ function extract(text: string): unknown {
 /** One request, validated against the schema; one retry that shows the model what was wrong. */
 export async function compatResearch<S extends z.ZodType>(id: CompatId, schema: S, prompt: string): Promise<{ data: z.infer<S>; model: string }> {
   const messages: Msg[] = [{ role: "system", content: SYSTEM }, { role: "user", content: prompt }];
+  let why = "";
   for (let attempt = 0; attempt < 2; attempt++) {
     const { text, model } = await chat(id, messages);
     const raw = extract(text);
     const parsed = raw === undefined ? null : schema.safeParse(raw);
     if (parsed?.success) return { data: parsed.data, model };
-    const why = raw === undefined ? "It was not valid JSON." : parsed!.error.issues.slice(0, 8).map((i) => `${i.path.join(".") || "(root)"}: ${i.message}`).join("; ");
+    why = raw === undefined ? "It was not valid JSON." : parsed!.error.issues.slice(0, 8).map((i) => `${i.path.join(".") || "(root)"}: ${i.message}`).join("; ");
     messages.push({ role: "assistant", content: text }, { role: "user", content: `That answer doesn't match the required shape. ${why} Reply again with only the corrected JSON object, every key present.` });
   }
-  throw new CompatError(`${COMPAT[id].name}'s answer couldn't be read after a retry. Try again, or set a different AI_MODEL.`);
+  throw new CompatError(`${COMPAT[id].name}'s answer didn't match the expected format after a retry (${why.slice(0, 200)}). Try again.`);
 }

@@ -4,10 +4,17 @@ import path from "path";
 import type { Prep, Review, Settings, Trade } from "./types";
 
 /**
- * A small JSON-file database for a single-user local app.
- * Writes go through a queue so concurrent requests never interleave.
+ * App data, as one JSON document.
+ *
+ * With Upstash Redis configured (KV_REST_API_URL + KV_REST_API_TOKEN from Vercel's Upstash
+ * integration, or UPSTASH_REDIS_REST_URL + UPSTASH_REDIS_REST_TOKEN), the document lives in Redis,
+ * so the local app and the Vercel deployment share it. The first time Redis is empty, it is seeded
+ * from the local file, so existing trades carry over. Writes use compare-and-set on a version
+ * number, so the local background refresh and the website can't overwrite each other.
+ *
+ * Without Redis, it is the local file data/paper-desk.json, as before.
  */
-interface DB {
+export interface DB {
   trades: Trade[];
   reviews: Record<string, Review>;
   prep: Record<string, Prep>;
@@ -16,38 +23,106 @@ interface DB {
 
 const FILE = path.join(process.cwd(), "data", "paper-desk.json");
 const EMPTY: DB = { trades: [], reviews: {}, prep: {}, settings: { capital: 100000, riskPct: 1, watchlist: [] } };
+const KEY = "paper-desk:db", VER = "paper-desk:db:version";
 
-let queue: Promise<unknown> = Promise.resolve();
+const normalise = (raw: Partial<DB>): DB => ({ ...EMPTY, ...raw, settings: { ...EMPTY.settings, ...raw.settings } });
 
-async function load(): Promise<DB> {
+/* ---------- Upstash Redis over its REST API (no extra dependency) ---------- */
+
+function redisConfig() {
+  const url = process.env.KV_REST_API_URL ?? process.env.UPSTASH_REDIS_REST_URL;
+  const token = process.env.KV_REST_API_TOKEN ?? process.env.UPSTASH_REDIS_REST_TOKEN;
+  return url && token ? { url: url.replace(/\/$/, ""), token } : null;
+}
+
+export const storageKind = () => (redisConfig() ? "redis" : "file");
+
+async function redis<T = unknown>(cmd: (string | number)[]): Promise<T> {
+  const c = redisConfig()!;
+  const r = await fetch(c.url, { method: "POST", headers: { Authorization: `Bearer ${c.token}` }, body: JSON.stringify(cmd), cache: "no-store" });
+  const j = (await r.json().catch(() => null)) as { result?: T; error?: string } | null;
+  if (!r.ok || j?.error) throw new Error(`Database error: ${j?.error ?? `HTTP ${r.status}`}. Check the Upstash Redis settings.`);
+  return j!.result as T;
+}
+
+/** Small values outside the main document (e.g. the pasted Groww token). */
+export async function kvGet(key: string): Promise<string | null> {
+  if (redisConfig()) return redis<string | null>(["GET", `paper-desk:${key}`]);
+  try { return await fs.readFile(path.join(process.cwd(), "data", `${key}.json`), "utf8"); } catch { return null; }
+}
+export async function kvSet(key: string, value: string | null): Promise<void> {
+  if (redisConfig()) { await redis(value == null ? ["DEL", `paper-desk:${key}`] : ["SET", `paper-desk:${key}`, value]); return; }
+  const f = path.join(process.cwd(), "data", `${key}.json`);
+  if (value == null) { await fs.rm(f, { force: true }); return; }
+  await fs.mkdir(path.dirname(f), { recursive: true });
+  await fs.writeFile(f, value);
+}
+
+const CAS = `if (redis.call('GET', KEYS[2]) or '0') == ARGV[1] then
+  redis.call('SET', KEYS[1], ARGV[2]); redis.call('SET', KEYS[2], ARGV[3]); return 1
+else return 0 end`;
+
+async function loadRedis(): Promise<{ db: DB; version: string }> {
+  const [doc, ver] = await redis<[string | null, string | null]>(["MGET", KEY, VER]);
+  if (doc) return { db: normalise(JSON.parse(doc)), version: ver ?? "0" };
+  // First use: carry over whatever the local file has (on Vercel there is no file, so this is empty).
+  const seed = await loadFile();
+  if (seed.trades.length || seed.settings.watchlist.length || Object.keys(seed.reviews).length) {
+    await redis(["EVAL", CAS, 2, KEY, VER, "0", JSON.stringify(seed), "1"]);
+    return loadRedis();
+  }
+  return { db: seed, version: "0" };
+}
+
+/* ---------- local file ---------- */
+
+async function loadFile(): Promise<DB> {
   try {
-    const raw = JSON.parse(await fs.readFile(FILE, "utf8"));
-    return { ...EMPTY, ...raw, settings: { ...EMPTY.settings, ...raw.settings } };
+    return normalise(JSON.parse(await fs.readFile(FILE, "utf8")));
   } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === "ENOENT") return structuredClone(EMPTY);
+    const code = (e as NodeJS.ErrnoException).code;
+    if (code === "ENOENT" || code === "EROFS") return structuredClone(EMPTY);
     throw e;
   }
 }
 
-async function save(db: DB) {
+async function saveFile(db: DB) {
   await fs.mkdir(path.dirname(FILE), { recursive: true });
   const tmp = FILE + ".tmp";
   await fs.writeFile(tmp, JSON.stringify(db, null, 2));
   await fs.rename(tmp, FILE);
 }
 
+/* ---------- public API ---------- */
+
+let queue: Promise<unknown> = Promise.resolve();
+
 export async function read(): Promise<DB> {
   await queue.catch(() => {});
-  return load();
+  return redisConfig() ? (await loadRedis()).db : loadFile();
 }
 
 /** Run a mutation atomically against the stored data. */
 export function mutate<T>(fn: (db: DB) => T | Promise<T>): Promise<T> {
   const run = queue.then(async () => {
-    const db = await load();
-    const out = await fn(db);
-    await save(db);
-    return out;
+    if (!redisConfig()) {
+      const db = await loadFile();
+      const out = await fn(db);
+      await saveFile(db);
+      return out;
+    }
+    for (let attempt = 0; attempt < 6; attempt++) {
+      const { db, version } = await loadRedis();
+      const out = await fn(db);
+      const next = String(Number(version) + 1);
+      if ((await redis<number>(["EVAL", CAS, 2, KEY, VER, version, JSON.stringify(db), next])) === 1) {
+        // Keep a local copy as a backup when running on this computer; ignored on Vercel.
+        saveFile(db).catch(() => {});
+        return out;
+      }
+      await new Promise((r) => setTimeout(r, 50 + Math.random() * 150)); // someone else saved first: retry on fresh data
+    }
+    throw new Error("Couldn't save: the data kept changing underneath. Try again.");
   });
   queue = run.catch(() => {});
   return run;

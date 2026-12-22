@@ -13,7 +13,7 @@ const DiscoverSchema = z.object({ outlook: z.string(), stocks: z.array(z.object(
 const RankSchema = z.object({
   stocks: z.array(z.object({
     ticker: z.string(),
-    focusScore: z.number(),
+    focusScore: z.coerce.number(),
     reason: z.string(),
     resultsDate: z.string().nullable(),
     event: z.string(),

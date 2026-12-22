@@ -9,12 +9,12 @@ import * as groww from "./groww";
 import { intradayView } from "./intraday";
 import { HORIZONS, type Analysis, type Horizon, type Setup } from "./types";
 
-const Row = z.object({ label: z.string(), value: z.string(), signal: z.string(), note: z.string().nullable().optional() });
+const Row = z.object({ label: z.string(), value: z.coerce.string(), signal: z.string(), note: z.string().nullable().optional() });
 
 const AiSchema = z.object({
   bias: z.string(),
-  fundamentalScore: z.number().nullable(),
-  moneyFlowScore: z.number().nullable(),
+  fundamentalScore: z.coerce.number().nullable(),
+  moneyFlowScore: z.coerce.number().nullable(),
   extraFundamentals: z.array(Row),
   moneyFlow: z.array(Row),
   bull: z.array(z.string()),
@@ -25,7 +25,7 @@ const AiSchema = z.object({
   sentiment: z.string(),
   news: z.array(z.object({ date: z.string(), headline: z.string(), impact: z.string(), url: z.string().nullable().optional() })),
   peers: z.array(z.object({ name: z.string(), pe: z.string(), roe: z.string(), chg1y: z.string() })),
-  setup: z.object({ entry: z.number(), stop: z.number(), target: z.number(), rationale: z.string() }),
+  setup: z.object({ entry: z.coerce.number(), stop: z.coerce.number(), target: z.coerce.number(), rationale: z.string() }),
 });
 
 const r2 = (v: number) => Math.round(v * 100) / 100;
@@ -140,7 +140,9 @@ ${web ? "Search the web, then return" : "Using only the data above and your gene
   const setup = validSetup(ai?.setup, price, horizon) ? { ...ai!.setup, entry: r2(ai!.setup.entry), stop: r2(ai!.setup.stop), target: r2(ai!.setup.target) } : fallbackSetup(s, horizon, bullish);
   const close = candles.map((c) => c.close);
   const shown = 130;
-  const clean = <T extends { note?: string | null }>(rows: T[]) => rows.map((r) => ({ ...r, note: r.note ?? undefined }));
+  // Without web search, figures the model adds (industry P/E, ROCE, holdings, peers) are from its memory, not a source.
+  const tag = web ? "" : "AI estimate, not verified";
+  const clean = <T extends { note?: string | null }>(rows: T[]) => rows.map((r) => ({ ...r, note: [r.note, tag].filter(Boolean).join(" · ") || undefined }));
 
   return {
     symbol, ticker, exchange: exch, name,
@@ -168,7 +170,7 @@ ${web ? "Search the web, then return" : "Using only the data above and your gene
       })
       : headlines.slice(0, 6).map((h) => ({ date: h.time?.slice(0, 10) ?? "", headline: h.title, impact: "Neutral", url: h.url })),
     researchBy,
-    peers: ai?.peers ?? [],
+    peers: (ai?.peers ?? []).map((p) => (web ? p : { ...p, name: `${p.name} (AI estimate)` })),
     setup,
     sources,
     aiError,

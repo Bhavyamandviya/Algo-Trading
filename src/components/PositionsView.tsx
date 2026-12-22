@@ -3,7 +3,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import GrowwPanel from "@/components/GrowwPanel";
 import { Pill, Spinner, Tile, api } from "@/components/ui";
-import { niceDate } from "@/lib/dates";
+import { marketOpen, niceDate } from "@/lib/dates";
 import { fmt, rupees, tone } from "@/lib/format";
 import { costBasis, pnl, rMultiple, side } from "@/lib/trades";
 import { HORIZONS, type Settings, type Trade } from "@/lib/types";
@@ -34,11 +34,19 @@ export default function PositionsView() {
       .catch((e) => setMsg({ text: (e as Error).message, err: true })), []);
   useEffect(() => { load(); }, [load]);
 
-  // The server re-checks prices every 2 minutes in market hours. Reload the table every 30 s,
-  // and show when the server last checked (the latest of its own check and any trade's last price).
+  // The local server re-checks prices every 2 minutes in market hours. Reload the table every 30 s.
+  // Where no background job runs (Vercel), this page also asks for a check itself, at most every 2 minutes.
   const [autoAt, setAutoAt] = useState<string | null>(null);
   useEffect(() => {
-    const checkedAt = () => api<{ at: string } | null>("/api/positions/update").then((r) => { if (r?.at) setAutoAt(r.at); }).catch(() => {});
+    let lastAsked = 0;
+    const checkedAt = () => api<{ at: string } | null>("/api/positions/update").then((r) => {
+      if (r?.at) setAutoAt(r.at);
+      const age = r?.at ? Date.now() - Date.parse(r.at.replace(" ", "T") + ":00+05:30") : Infinity;
+      if (marketOpen() && age > 150e3 && Date.now() - lastAsked > 120e3) {
+        lastAsked = Date.now();
+        api<{ at: string }>("/api/positions/update", { method: "POST" }).then((u) => { setAutoAt(u.at); load(); }).catch(() => {});
+      }
+    }).catch(() => {});
     const poll = () => { load(); checkedAt(); };
     checkedAt();
     const t = setInterval(poll, 30e3);
