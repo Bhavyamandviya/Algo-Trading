@@ -4,7 +4,7 @@ import { discover, rankChunk } from "@/lib/prep";
 import { mutate, read } from "@/lib/store";
 import type { PrepStock } from "@/lib/types";
 
-export const maxDuration = 800;
+export const maxDuration = 300; // Vercel Hobby allows at most 300 s
 
 /**
  * Builds next week's prep and streams progress as newline-delimited JSON:
