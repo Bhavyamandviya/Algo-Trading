@@ -5,6 +5,8 @@ import { corporateActions, resultsFor, stockNews } from "./feeds";
 import { flowRows, snapshot, sma, techRows, techScore, type TechSnapshot } from "./indicators";
 import { fundamentals, history, resolveSymbol } from "./market";
 import { todayIST } from "./dates";
+import { activeLessons, lessonsPrompt } from "./lessons";
+import { read } from "./store";
 import * as groww from "./groww";
 import { intradayView } from "./intraday";
 import { HORIZONS, type Analysis, type Horizon, type Setup } from "./types";
@@ -26,6 +28,7 @@ const AiSchema = z.object({
   news: z.array(z.object({ date: z.string(), headline: z.string(), impact: z.string(), url: z.string().nullable().optional() })),
   peers: z.array(z.object({ name: z.string(), pe: z.string(), roe: z.string(), chg1y: z.string() })),
   setup: z.object({ entry: z.coerce.number(), stop: z.coerce.number(), target: z.coerce.number(), rationale: z.string() }),
+  ruleWarnings: z.array(z.string()).default([]),
 });
 
 const r2 = (v: number) => Math.round(v * 100) / 100;
@@ -51,6 +54,8 @@ function validSetup(x: Setup | undefined, price: number, horizon: Horizon): x is
 }
 
 export async function analyse(input: string, exchange: "NSE" | "BSE", horizon: Horizon): Promise<Analysis> {
+  const db = await read();
+  const lessons = activeLessons(db.lessons, db.trades, db.settings.riskPct);
   const symbol = await resolveSymbol(input, exchange);
   const ticker = symbol.replace(/\.(NS|BO)$/, "");
   const exch = symbol.endsWith(".BO") ? "BSE" : "NSE";
@@ -121,7 +126,8 @@ ${web ? "Search the web, then return" : "Using only the data above and your gene
  "setup": {"entry","stop","target","rationale"} — a hypothetical paper-trade plan for this holding period using the real levels above (moving averages, 20-day range, pivots, ATR ${s.atr?.toFixed(2) ?? "?"}). Entry within a few % of ${s.price.toFixed(2)}. For a long, stop < entry < target. ${horizon === "intraday"
     ? `A bearish intraday view may be a short (stop above entry, target below). Use ${intra ? "VWAP, the opening range, the previous day's high/low and" : ""} pivot levels, and about 0.5× ATR for the stop.`
     : "Delivery trades can't be shorted in the Indian cash market, so always give a long setup; if the view is bearish, make it a buy-at-support plan and say in the rationale to wait. Aim for at least 1:2 risk-reward."}
-}`;
+}
+${lessonsPrompt(lessons)}${lessons.length ? `Also return "ruleWarnings": ["one short line per lesson this setup breaks, naming the lesson"] (an empty list if it breaks none).` : ""}`;
 
   let ai: z.infer<typeof AiSchema> | null = null;
   let sources: Analysis["sources"] = headlines.filter((h) => h.url.startsWith("https://")).map((h) => ({ title: `${h.title} (${h.source})`, url: h.url }));
@@ -174,6 +180,7 @@ ${web ? "Search the web, then return" : "Using only the data above and your gene
     setup,
     sources,
     aiError,
+    ruleWarnings: ai?.ruleWarnings ?? [],
     live: liveQ,
     intraday: intra,
     growwError,

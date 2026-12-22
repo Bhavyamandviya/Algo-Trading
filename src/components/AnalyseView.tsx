@@ -206,6 +206,12 @@ export default function AnalyseView() {
                 {a.horizon === "intraday" && " Intraday trades close at the day's close when you update positions."}
               </p>
             )}
+            {!!a.ruleWarnings?.length && (
+              <div className="banner" style={{ marginBottom: 10 }}>
+                <b>This setup breaks {a.ruleWarnings.length === 1 ? "one of your lessons" : `${a.ruleWarnings.length} of your lessons`}:</b>
+                <ul className="pts" style={{ marginTop: 6 }}>{a.ruleWarnings.map((w, i) => <li key={i}>{w}</li>)}</ul>
+              </div>
+            )}
             <label className="meta" htmlFor="thesis">Why I&apos;m taking this trade (used in the Saturday review)</label>
             <textarea id="thesis" value={form.thesis} onChange={(ev) => setForm({ ...form, thesis: ev.target.value })} />
             <div className="row" style={{ marginTop: 10 }}>

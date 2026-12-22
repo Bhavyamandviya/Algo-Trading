@@ -97,6 +97,7 @@ export interface Analysis {
   setup: Setup;
   sources: { title: string; url: string }[];
   aiError?: string;
+  ruleWarnings?: string[];
   researchBy?: string;
   live?: LiveQuote;
   intraday?: IntradayView;
@@ -173,6 +174,16 @@ export interface Prep {
   createdOn: string;
   outlook: string;
   stocks: PrepStock[];
+}
+
+export interface Lesson {
+  id: string;
+  text: string;
+  /** record: worked out from your trades; review: a weekly review rule; you: added by you */
+  source: "record" | "review" | "you";
+  week?: string;
+  createdOn: string;
+  active: boolean;
 }
 
 export interface Settings {

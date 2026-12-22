@@ -6,7 +6,7 @@ import { history } from "./market";
 import { addDays, todayIST } from "./dates";
 import { factorRows, weekStats } from "./stats";
 import { pnl, rMultiple, side } from "./trades";
-import type { Review, Settings, Trade } from "./types";
+import type { Lesson, Review, Settings, Trade } from "./types";
 
 const ReviewSchema = z.object({
   grade: z.string(),
@@ -18,7 +18,7 @@ const ReviewSchema = z.object({
   nextWeekRules: z.array(z.string()),
 });
 
-export async function writeReview(trades: Trade[], monday: string, settings: Settings): Promise<Review> {
+export async function writeReview(trades: Trade[], monday: string, settings: Settings, lessons: Lesson[] = []): Promise<Review> {
   const ws = weekStats(trades, monday);
   if (!ws.trades.length && !ws.unfilled.length) throw new Error("No trades were taken, closed or left unfilled this week, so there's nothing to review.");
   const slim = (t: Trade) => ({
@@ -48,7 +48,7 @@ Week summary: ${ws.taken} taken, ${ws.closed.length} closed, win rate ${ws.winRa
 This week's trades: ${JSON.stringify(ws.trades.map(slim))}
 Orders that never filled because price didn't reach the entry (judge whether the entry was too greedy, or whether skipping them was lucky): ${JSON.stringify(ws.unfilled.map((t) => ({ ticker: t.ticker, entry: t.entry, trigger: t.trigger, validUntil: t.expiresOn, outcome: t.exitReason, lastPrice: t.lastPrice, thesis: t.thesis })))}
 All-time signal stats on closed trades: ${JSON.stringify(factorRows(trades).filter((r) => r.n))}
-Return JSON: {"grade":"A|B|C|D|F","summary":"2-3 sentences","marketContext":"1-2 sentences on the market that week","wentRight":["specific points naming stocks"],"wentWrong":["specific points naming stocks"],"lessons":["3-4 lessons"],"nextWeekRules":["2-4 concrete rules for next week"]}`;
+${lessons.length ? `Rules the learner was meant to follow this week:\n${lessons.map((l) => `- ${l.text}`).join("\n")}\nSay in wentRight/wentWrong which of these were followed or broken. Keep rules that still apply in nextWeekRules (reworded if needed) and drop ones that no longer matter.\n` : ""}Return JSON: {"grade":"A|B|C|D|F","summary":"2-3 sentences","marketContext":"1-2 sentences on the market that week","wentRight":["specific points naming stocks"],"wentWrong":["specific points naming stocks"],"lessons":["3-4 lessons"],"nextWeekRules":["2-4 concrete rules for next week"]}`;
   const { data } = await research(ReviewSchema, prompt, { maxSearches: 5 });
   return { week: monday, createdOn: todayIST(), ...data, grade: data.grade.slice(0, 2) };
 }

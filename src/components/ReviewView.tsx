@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
+import LessonsPanel from "@/components/LessonsPanel";
 import { Pill, Points, Spinner, Tile, api } from "@/components/ui";
 import { addDays, dayInfo, mondayOf, niceDate, todayIST } from "@/lib/dates";
 import { fmt, rupees, tone } from "@/lib/format";
@@ -15,6 +16,7 @@ export default function ReviewView() {
   const isSat = useClient(() => dayInfo().kind === "review");
   const [picked, setWeek] = useState<string | null>(null);
   const week = picked ?? thisWeek;
+  const [lessonsKey, setLessonsKey] = useState(0);
   const [scope, setScope] = useState<"week" | "all">("week");
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ text: string; err?: boolean }>({ text: "" });
@@ -38,6 +40,7 @@ export default function ReviewView() {
     try {
       const r = await api<Review>("/api/reviews/generate", { method: "POST", json: { week: wk } });
       setReviews({ ...reviews, [wk]: r });
+      setLessonsKey((k) => k + 1);
       setMsg({ text: "Review saved." });
     } catch (e) {
       setMsg({ text: (e as Error).message, err: true });
@@ -96,7 +99,7 @@ export default function ReviewView() {
         </div>
       </section>
       <section className="panel">
-        <h2>Claude&apos;s weekly review</h2>
+        <h2>Weekly review</h2>
         <div className="row" style={{ marginBottom: 12 }}>
           <button className="primary" type="button" onClick={generate} disabled={busy || !(ws.trades.length + ws.unfilled.length)}>{rv ? "Rewrite this week's review" : "Write this week's review"}</button>
           <span className={`meta ${msg.err ? "err" : ""}`}>{busy && <Spinner />}{msg.text}</span>
@@ -125,6 +128,7 @@ export default function ReviewView() {
           <p className="empty">No review for this week yet. {isSat ? "It's Saturday, so press the button above." : "The review is meant for Saturday, but you can write one any time."}</p>
         )}
       </section>
+      <LessonsPanel refreshKey={lessonsKey} />
     </div>
   );
 }

@@ -6,7 +6,8 @@ import { addDays, todayIST } from "./dates";
 import { snapshot, techScore } from "./indicators";
 import { fundamentals, history } from "./market";
 import { cleanSymbol } from "./format";
-import { HORIZON_KEYS, type Horizon, type PrepStock } from "./types";
+import { lessonsPrompt } from "./lessons";
+import { HORIZON_KEYS, type Horizon, type Lesson, type PrepStock } from "./types";
 
 const DiscoverSchema = z.object({ outlook: z.string(), stocks: z.array(z.object({ ticker: z.string(), why: z.string() })) });
 
@@ -58,7 +59,7 @@ async function techFor(ticker: string): Promise<Tech | null> {
   }
 }
 
-export async function rankChunk(weekStart: string, items: { ticker: string; source: PrepStock["source"] }[]): Promise<{ stocks: PrepStock[]; missing: string[] }> {
+export async function rankChunk(weekStart: string, items: { ticker: string; source: PrepStock["source"] }[], lessons: Lesson[] = []): Promise<{ stocks: PrepStock[]; missing: string[] }> {
   const tech = (await Promise.all(items.map((i) => techFor(i.ticker)))).filter((t): t is Tech => t != null);
   const missing = items.filter((i) => !tech.some((t) => t.ticker === i.ticker)).map((i) => i.ticker);
   if (!tech.length) return { stocks: [], missing };
@@ -79,7 +80,7 @@ ${canSearchWeb() ? "For each stock, search the web for the confirmed upcoming re
 Then:
 - focusScore 0-100: how much attention it needs next week. Results or big events that week, fresh news, price at a breakout or breakdown level, and unusual volume all raise it.
 - horizon: the ONE holding period its technical and fundamental picture fits best: "intraday" (liquid, volatile, near a trigger level), "1-3m" (clear swing setup), "4-6m" (developing positional trend), "6-12m" (solid trend with improving fundamentals), "1y+" (quality business for long-term holding).
-Return JSON: {"stocks":[{"ticker","focusScore","reason":"one sentence","resultsDate":"YYYY-MM-DD or null","event":"short or empty","news":["1-3 short headlines"],"newsSentiment":"Positive|Negative|Neutral|Mixed","bias":"Bullish|Bearish|Neutral","horizon":"intraday|1-3m|4-6m|6-12m|1y+","horizonWhy":"short"}]}`;
+${lessonsPrompt(lessons).replace('if this setup breaks any of them, say which in "ruleWarnings"', "rank lower any stock whose setup breaks them, and say so in its reason")}Return JSON: {"stocks":[{"ticker","focusScore","reason":"one sentence","resultsDate":"YYYY-MM-DD or null","event":"short or empty","news":["1-3 short headlines"],"newsSentiment":"Positive|Negative|Neutral|Mixed","bias":"Bullish|Bearish|Neutral","horizon":"intraday|1-3m|4-6m|6-12m|1y+","horizonWhy":"short"}]}`;
   const { data } = await research(RankSchema, prompt, { maxSearches: Math.min(12, tech.length * 2) });
   const stocks: PrepStock[] = tech.map((t) => {
     const a = data.stocks.find((x) => cleanSymbol(x.ticker) === t.ticker);

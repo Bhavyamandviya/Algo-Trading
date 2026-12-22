@@ -1,5 +1,6 @@
 import { prepWeek, todayIST } from "@/lib/dates";
 import { body, errMessage } from "@/lib/http";
+import { activeLessons } from "@/lib/lessons";
 import { discover, rankChunk } from "@/lib/prep";
 import { mutate, read } from "@/lib/store";
 import type { PrepStock } from "@/lib/types";
@@ -14,7 +15,9 @@ export const maxDuration = 300; // Vercel Hobby allows at most 300 s
 export async function POST(req: Request) {
   const b = await body<{ discover?: boolean }>(req);
   const week = prepWeek();
-  const { watchlist } = (await read()).settings;
+  const db0 = await read();
+  const { watchlist } = db0.settings;
+  const lessons = activeLessons(db0.lessons, db0.trades, db0.settings.riskPct);
   const enc = new TextEncoder();
 
   const stream = new ReadableStream({
@@ -33,7 +36,7 @@ export async function POST(req: Request) {
         for (let i = 0; i < items.length; i += 6) {
           const chunk = items.slice(i, i + 6);
           send({ type: "progress", message: `Researching ${chunk.map((c) => c.ticker).join(", ")} (${Math.min(i + 6, items.length)} of ${items.length})…` });
-          const r = await rankChunk(week, chunk);
+          const r = await rankChunk(week, chunk, lessons);
           stocks.push(...r.stocks);
           missing.push(...r.missing);
           const prep = { week, createdOn: todayIST(), outlook, stocks: [...stocks] };
