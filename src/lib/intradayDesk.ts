@@ -6,7 +6,7 @@ import { marketOpen, todayIST } from "./dates";
 import { tradeCharges } from "./charges";
 import { atr as atrSeries } from "./indicators";
 import { activeLessons, lessonsPrompt } from "./lessons";
-import { history, intradayBars } from "./market";
+import { fundamentals, history, intradayBars } from "./market";
 import { mutate, read } from "./store";
 import { istStamp } from "./trades";
 import type { Candle, IntradayDay, IntradayPick, Trade } from "./types";
@@ -126,6 +126,19 @@ async function run(force: boolean): Promise<IntradayDay> {
   const scans = (await Promise.all(tickers.map((t) => scan(t, today)))).filter((s): s is Scan => !!s && s.turnoverCr >= 50 && s.atrPct >= 0.8);
   scans.sort((a, b) => b.score - a.score);
   const shortlist = scans.slice(0, 8);
+  // One stock per sector: stocks in the same sector (e.g. banks and NBFCs) tend to move together,
+  // so a second pick in a sector doubles the bet instead of spreading it.
+  const sectorOf = new Map<string, string>();
+  const lookup = async (t: string) => {
+    if (sectorOf.has(t)) return sectorOf.get(t)!;
+    const sec = (await fundamentals(`${t}.NS`).catch(() => null))?.sector || "";
+    sectorOf.set(t, sec);
+    return sec;
+  };
+  const held = db.trades.filter((t) => t.status === "open" || t.status === "pending" || (t.horizon === "intraday" && t.openedOn === today && t.status !== "cancelled"));
+  await Promise.all([...shortlist.map((x) => lookup(x.ticker)), ...held.map((t) => (t.sector ? (sectorOf.set(t.ticker, t.sector), t.sector) : lookup(t.ticker)))]);
+  const usedSectors = new Map<string, string>(); // sector → the stock already in it
+  for (const t of held) { const sec = sectorOf.get(t.ticker); if (sec && !usedSectors.has(sec)) usedSectors.set(sec, t.ticker); }
   const max = db.settings.intradayMax ?? 3;
   const lessons = activeLessons(db.lessons, db.trades, db.settings.riskPct);
   // Skip stocks already traded intraday today or already held (open or pending) in any trade, so one stock never gets a double position.
@@ -141,9 +154,9 @@ async function run(force: boolean): Promise<IntradayDay> {
       const market = nd.length && np ? `Nifty 50 at ${r2(nd.at(-1)!.close)} (${(((nd.at(-1)!.close - np.close) / np.close) * 100).toFixed(2)}% today, opened ${(((nd[0].open - np.close) / np.close) * 100).toFixed(2)}%).` : "Nifty data unavailable.";
       const r = await research(PickSchema, `Today is ${today}, time ${now.slice(11)} IST. You are picking INTRADAY paper trades in NSE cash stocks for a learner (educational, not advice). ${market}
 Real data now (5-minute and daily candles):
-${shortlist.map((s) => `- ${s.ticker}: ${s.summary}`).join("\n")}
+${shortlist.map((s) => `- ${s.ticker} [${sectorOf.get(s.ticker) || "sector unknown"}]: ${s.summary}`).join("\n")}
 ${lessonsPrompt(lessons).replace('if this setup breaks any of them, say which in "ruleWarnings"', "skip setups that break them")}
-Pick at most ${max} setups, only where the picture is clear: e.g. opening-range breakout or breakdown with VWAP agreeing, a pullback to VWAP in a trending stock, or a rejection at the previous day's high/low or pivot. Longs or shorts (intraday shorts are allowed). Skip everything if nothing is clear, and say why in "note".
+Sectors already in use (don't pick another stock from these): ${[...usedSectors.keys()].join(", ") || "none"}. Pick at most one stock per sector, and at most ${max} setups, only where the picture is clear: e.g. opening-range breakout or breakdown with VWAP agreeing, a pullback to VWAP in a trending stock, or a rejection at the previous day's high/low or pivot. Longs or shorts (intraday shorts are allowed). Skip everything if nothing is clear, and say why in "note".
 Each order also pays about 0.05–0.1% in round-trip charges (brokerage, STT, fees, GST), so avoid tiny targets. Rules: entry within 1% of the current price; stop beyond a real level, between 0.2× and 0.8× the daily ATR from entry; target at least 1.5× the risk and realistic before 3:15 PM.
 Return JSON: {"note":"one or two sentences on today's market and why you picked these","picks":[{"ticker","side":"Long|Short","entry","stop","target","rationale":"one sentence naming the levels"}]}`);
       raw = r.data.picks;
@@ -167,7 +180,9 @@ Return JSON: {"note":"one or two sentences on today's market and why you picked 
     const s = shortlist.find((x) => x.ticker === ticker);
     const side = /short|sell/i.test(p.side) ? "Short" : "Long";
     const pick: IntradayPick = { ticker, side, entry: r2(p.entry), stop: r2(p.stop), target: r2(p.target), rationale: p.rationale };
-    const why = !s ? "not in today's scanned list" : busy.has(ticker) ? "already holding it, or already traded it today" : validate(p, s);
+    const why = !s ? "not in today's scanned list" : busy.has(ticker) ? "already holding it, or already traded it today"
+      : sectorOf.get(ticker) && usedSectors.has(sectorOf.get(ticker)!) ? `one stock per sector: already have ${usedSectors.get(sectorOf.get(ticker)!)} in ${sectorOf.get(ticker)}`
+      : validate(p, s);
     if (why) { picks.push({ ...pick, skipped: why }); continue; }
     // Size by intraday risk, and never more than half the capital in one intraday position.
     const qty = Math.max(1, Math.min(Math.floor(riskRs / Math.abs(pick.entry - pick.stop)), Math.floor((cap * 0.5) / pick.entry)));
@@ -178,6 +193,7 @@ Return JSON: {"note":"one or two sentences on today's market and why you picked 
     const fillsNow = Math.abs(pick.entry - s!.last) / s!.last <= 0.001;
     const t: Trade = {
       id: randomUUID(), ticker, symbol: `${ticker}.NS`, name: ticker, exchange: "NSE", horizon: "intraday",
+      sector: sectorOf.get(ticker) || undefined,
       openedOn: today, openedAt: now, entry: pick.entry, stop: pick.stop, target: pick.target, qty,
       status: fillsNow ? "open" : "pending",
       ...(fillsNow ? { fillPrice: r2(s!.last), filledOn: today, filledAt: now } : { trigger: pick.entry < s!.last ? "below" : "above", expiresOn: today }),
@@ -189,6 +205,7 @@ Return JSON: {"note":"one or two sentences on today's market and why you picked 
     };
     orders.push(t);
     busy.add(ticker);
+    if (sectorOf.get(ticker)) usedSectors.set(sectorOf.get(ticker)!, ticker);
     picks.push({ ...pick, tradeId: t.id });
   }
 

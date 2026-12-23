@@ -113,7 +113,7 @@ export default function IntradayPanel() {
       <p className="note">
         Scans your watchlist, Sunday prep&apos;s intraday picks and 12 liquid Nifty stocks on Yahoo&apos;s free 5-minute prices (a few minutes behind the exchange).
         Picks use the opening range, VWAP, pivots and the previous day&apos;s levels, and are checked against your lessons.
-        Orders fill only if price reaches the entry, and close at the stop, the target, or the day&apos;s last price. Intraday risk is separate from your swing-trade risk;
+        Orders fill only if price reaches the entry, and close at the stop, the target, or the day&apos;s last price. It picks at most one stock per sector (and none from a sector you already hold), so trades don&apos;t all move together. Intraday risk is separate from your swing-trade risk;
         one position never uses more than half your capital.
       </p>
     </section>

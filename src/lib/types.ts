@@ -112,6 +112,7 @@ export interface Trade {
   exchange: string;
   horizon: Horizon;
   openedOn: string;
+  sector?: string;
   openedAt?: string; // YYYY-MM-DD HH:mm IST; lets 5-minute candles show what happened after the trade was added
   entry: number;
   stop: number;
