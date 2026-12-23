@@ -1,5 +1,5 @@
 import { factorRows } from "./stats";
-import { costBasis, isLong, pnl, rMultiple } from "./trades";
+import { charges, costBasis, grossPnl, isLong, pnl, rMultiple } from "./trades";
 import type { Lesson, Trade } from "./types";
 
 /**
@@ -52,6 +52,13 @@ export function recordLessons(trades: Trade[], riskPct: number): Lesson[] {
     const avgR = rs.reduce((a, b) => a + b, 0) / (rs.length || 1);
     if (avgR < 0) add("edge", `Overall ${pct(wins, closed.length)} closed trades won and the average result is ${avgR.toFixed(2)}R. Take fewer trades and only the setups that match your strong signals.`);
   }
+
+  // Charges eating the edge.
+  const gross = closed.reduce((s, t) => s + (grossPnl(t, t.exit) ?? 0), 0);
+  const fees = closed.reduce((s, t) => s + (charges(t, t.exit) ?? 0), 0);
+  if (closed.length >= 3 && gross > 0 && fees / gross > 0.25) add("charges", `Charges (₹${Math.round(fees)}) have taken ${Math.round((fees / gross) * 100)}% of your gross profit. Trade bigger moves or fewer, larger positions, not many small ones.`);
+  const chargeLosers = closed.filter((t) => (grossPnl(t, t.exit) ?? 0) > 0 && (pnl(t, t.exit) ?? 0) <= 0);
+  if (chargeLosers.length >= 2) add("charge-losers", `${chargeLosers.length} trades made money on price but lost after charges (${chargeLosers.slice(-3).map((t) => t.ticker).join(", ")}). Targets need to clear the break-even move.`);
 
   if (riskPct > 5) add("risk", `Risk per trade is ${riskPct}%. Five losses in a row would cost about ${Math.round((1 - (1 - riskPct / 100) ** 5) * 100)}% of capital. Most traders keep it at 1–2%.`);
   return out;

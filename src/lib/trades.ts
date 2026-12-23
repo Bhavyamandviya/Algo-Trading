@@ -1,3 +1,4 @@
+import { tradeCharges } from "./charges";
 import type { Candle, Trade } from "./types";
 
 export const side = (t: Pick<Trade, "entry" | "target">) => (t.target >= t.entry ? "Long" : "Short");
@@ -6,9 +7,24 @@ export const isLong = (t: Pick<Trade, "entry" | "target">) => side(t) === "Long"
 /** The price actually paid: the fill if the order has filled, else the planned entry. */
 export const costBasis = (t: Pick<Trade, "entry"> & { fillPrice?: number }) => t.fillPrice ?? t.entry;
 
-export function pnl(t: Pick<Trade, "entry" | "target" | "qty"> & { fillPrice?: number }, px: number | null | undefined) {
+type PnlTrade = Pick<Trade, "entry" | "target" | "qty" | "horizon"> & { fillPrice?: number };
+
+/** Price gain or loss before any charges. */
+export function grossPnl(t: PnlTrade, px: number | null | undefined) {
   if (px == null || !isFinite(px)) return null;
   return (px - costBasis(t)) * t.qty * (isLong(t) ? 1 : -1);
+}
+
+/** Round-trip charges (brokerage, STT, exchange, SEBI, stamp duty, GST, DP) if closed at `px`. */
+export function charges(t: PnlTrade, px: number | null | undefined) {
+  if (px == null || !isFinite(px)) return null;
+  return tradeCharges(t, costBasis(t), px).total;
+}
+
+/** Profit or loss after all trading charges: what you'd actually keep (before income tax). */
+export function pnl(t: PnlTrade, px: number | null | undefined) {
+  const g = grossPnl(t, px);
+  return g == null ? null : g - (charges(t, px) ?? 0);
 }
 
 export function rMultiple(t: Trade) {

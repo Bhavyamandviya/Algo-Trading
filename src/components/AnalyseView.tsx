@@ -6,6 +6,7 @@ import CandleChart from "@/components/CandleChart";
 import { MetricTable, Pill, Points, Score, Spinner, api } from "@/components/ui";
 import { dayInfo, niceDate } from "@/lib/dates";
 import { fmt, httpsOnly, rupees, tone } from "@/lib/format";
+import { breakEvenMove, tradeCharges } from "@/lib/charges";
 import { side, suggestQty } from "@/lib/trades";
 import { useClient } from "@/lib/useClient";
 import { HORIZONS, HORIZON_KEYS, type Analysis, type Horizon, type LiveQuote, type Settings, type Trade } from "@/lib/types";
@@ -206,6 +207,19 @@ export default function AnalyseView() {
                 {a.horizon === "intraday" && " Intraday trades close at the day's close when you update positions."}
               </p>
             )}
+            {qty && e > 0 && s > 0 && t > 0 && (() => {
+              const intra = a.horizon === "intraday";
+              const tr = { qty, horizon: a.horizon, entry: e, target: t };
+              const atTarget = tradeCharges(tr, e, t).total, atStop = tradeCharges(tr, e, s).total;
+              const be = breakEvenMove(qty, e, intra);
+              const reward = Math.abs(t - e) * qty, risk = Math.abs(e - s) * qty;
+              return (
+                <p className="meta" style={{ margin: "0 0 8px" }}>
+                  Charges for {qty} shares ({intra ? "intraday" : "delivery"}): about ₹{fmt(atTarget)} round trip. Price must move ₹{fmt(be)} a share ({fmt((be / e) * 100)}%) just to break even.
+                  At target you keep <b className="up">{rupees(reward - atTarget)}</b>; at the stop you lose <b className="down">{rupees(risk + atStop)}</b>.
+                </p>
+              );
+            })()}
             {!!a.ruleWarnings?.length && (
               <div className="banner" style={{ marginBottom: 10 }}>
                 <b>This setup breaks {a.ruleWarnings.length === 1 ? "one of your lessons" : `${a.ruleWarnings.length} of your lessons`}:</b>

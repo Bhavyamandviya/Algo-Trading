@@ -1,11 +1,12 @@
 "use client";
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
+import ChargesPanel from "@/components/ChargesPanel";
 import GrowwPanel from "@/components/GrowwPanel";
 import { Pill, Spinner, Tile, api } from "@/components/ui";
 import { marketOpen, niceDate } from "@/lib/dates";
 import { fmt, rupees, tone } from "@/lib/format";
-import { costBasis, pnl, rMultiple, side } from "@/lib/trades";
+import { charges, costBasis, grossPnl, pnl, rMultiple, side } from "@/lib/trades";
 import { HORIZONS, type Settings, type Trade } from "@/lib/types";
 
 /** "22 Dec, 10:05" from "YYYY-MM-DD HH:mm", or "22 Dec" from a date alone. */
@@ -116,8 +117,8 @@ export default function PositionsView() {
     <div className="view">
       <div className="tiles">
         <Tile k="Virtual capital" n={rupees(settings.capital + real)} />
-        <Tile k="Realised P&L" n={closed.length ? rupees(real) : "—"} className={tone(real)} />
-        <Tile k="Open P&L" n={open.length ? rupees(unreal) : "—"} className={tone(unreal)} />
+        <Tile k="Realised P&L, after charges" n={closed.length ? rupees(real) : "—"} className={tone(real)} />
+        <Tile k="Open P&L, after charges" n={open.length ? rupees(unreal) : "—"} className={tone(unreal)} />
         <Tile k="Win rate" n={closed.length ? `${Math.round((wins * 100) / closed.length)}%` : "—"} />
       </div>
 
@@ -180,10 +181,10 @@ export default function PositionsView() {
         <h2>Open positions</h2>
         {open.length ? (
           <div className="tblwrap"><table>
-            <thead><tr><th>Stock</th><th>Filled</th><th className="v">Qty</th><th className="v">Fill price</th><th className="v">Last</th><th className="v">SL / Target</th><th className="v">P&amp;L</th><th>Close manually</th><th /></tr></thead>
+            <thead><tr><th>Stock</th><th>Filled</th><th className="v">Qty</th><th className="v">Fill price</th><th className="v">Last</th><th className="v">SL / Target</th><th className="v">P&amp;L if sold now</th><th>Close manually</th><th /></tr></thead>
             <tbody>
               {open.map((t) => {
-                const p = pnl(t, t.lastPrice);
+                const p = pnl(t, t.lastPrice), c = charges(t, t.lastPrice);
                 return (
                   <tr key={t.id}>
                     <td><b>{t.ticker}</b> <Pill>{side(t)}</Pill><div className="note">{HORIZONS[t.horizon]?.label}</div></td>
@@ -192,7 +193,7 @@ export default function PositionsView() {
                     <td className="v">{fmt(costBasis(t))}{t.fillPrice != null && t.fillPrice !== t.entry && <div className="note">planned {fmt(t.entry)}</div>}</td>
                     <td className="v">{fmt(t.lastPrice)}<div className="note">{when(t.lastChecked)}</div></td>
                     <td className="v">{fmt(t.stop)} / {fmt(t.target)}</td>
-                    <td className={`v ${tone(p)}`}>{rupees(p)}</td>
+                    <td className={`v ${tone(p)}`}>{rupees(p)}<div className="note">after ₹{fmt(c)} charges</div></td>
                     <td style={{ whiteSpace: "nowrap" }}>
                       <input id={`exit-${t.id}`} type="number" step="any" placeholder="Exit ₹" style={{ width: 96 }} aria-label={`Exit price for ${t.ticker}`} value={exits[t.id] ?? ""} onChange={(e) => setExits({ ...exits, [t.id]: e.target.value })} />{" "}
                       <button type="button" onClick={() => close(t.id)}>Close</button>
@@ -211,10 +212,10 @@ export default function PositionsView() {
         <h2>Closed trades</h2>
         {closed.length ? (
           <div className="tblwrap"><table>
-            <thead><tr><th>Stock</th><th>Held</th><th className="v">Fill</th><th className="v">Exit</th><th>Outcome</th><th className="v">P&amp;L</th><th className="v">R</th><th /></tr></thead>
+            <thead><tr><th>Stock</th><th>Held</th><th className="v">Fill</th><th className="v">Exit</th><th>Outcome</th><th className="v">Gross</th><th className="v">Charges</th><th className="v">Net P&amp;L</th><th className="v">R</th><th /></tr></thead>
             <tbody>
               {closed.map((t) => {
-                const p = pnl(t, t.exit), r = rMultiple(t);
+                const p = pnl(t, t.exit), r = rMultiple(t), g = grossPnl(t, t.exit), c = charges(t, t.exit);
                 return (
                   <tr key={t.id}>
                     <td><b>{t.ticker}</b><div className="note">{side(t)} · {t.qty} sh · {HORIZONS[t.horizon]?.label}</div></td>
@@ -222,7 +223,9 @@ export default function PositionsView() {
                     <td className="v">{fmt(costBasis(t))}</td>
                     <td className="v">{fmt(t.exit)}</td>
                     <td><Pill>{t.exitReason}</Pill></td>
-                    <td className={`v ${tone(p)}`}>{rupees(p)}</td>
+                    <td className={`v ${tone(g)}`}>{rupees(g)}</td>
+                    <td className="v">{rupees(c == null ? null : -c)}</td>
+                    <td className={`v ${tone(p)}`}><b>{rupees(p)}</b></td>
                     <td className={`v ${tone(r)}`}>{fmt(r, 1)}</td>
                     <td><button type="button" onClick={() => del(t.id)}>{confirmDel === t.id ? "Confirm delete" : "Delete"}</button></td>
                   </tr>
@@ -251,6 +254,8 @@ export default function PositionsView() {
         )}
         <p className="note">Quantity is suggested so that hitting the stop-loss loses only this % of your capital. It&apos;s also capped so one trade never uses more than your whole capital.</p>
       </section>
+
+      <ChargesPanel trades={trades} settings={settings} onSaved={load} />
 
       <GrowwPanel />
     </div>

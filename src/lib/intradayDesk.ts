@@ -3,6 +3,7 @@ import { randomUUID } from "crypto";
 import { z } from "zod";
 import { research } from "./ai";
 import { marketOpen, todayIST } from "./dates";
+import { tradeCharges } from "./charges";
 import { atr as atrSeries } from "./indicators";
 import { activeLessons, lessonsPrompt } from "./lessons";
 import { history, intradayBars } from "./market";
@@ -143,7 +144,7 @@ Real data now (5-minute and daily candles):
 ${shortlist.map((s) => `- ${s.ticker}: ${s.summary}`).join("\n")}
 ${lessonsPrompt(lessons).replace('if this setup breaks any of them, say which in "ruleWarnings"', "skip setups that break them")}
 Pick at most ${max} setups, only where the picture is clear: e.g. opening-range breakout or breakdown with VWAP agreeing, a pullback to VWAP in a trending stock, or a rejection at the previous day's high/low or pivot. Longs or shorts (intraday shorts are allowed). Skip everything if nothing is clear, and say why in "note".
-Rules: entry within 1% of the current price; stop beyond a real level, between 0.2× and 0.8× the daily ATR from entry; target at least 1.5× the risk and realistic before 3:15 PM.
+Each order also pays about 0.05–0.1% in round-trip charges (brokerage, STT, fees, GST), so avoid tiny targets. Rules: entry within 1% of the current price; stop beyond a real level, between 0.2× and 0.8× the daily ATR from entry; target at least 1.5× the risk and realistic before 3:15 PM.
 Return JSON: {"note":"one or two sentences on today's market and why you picked these","picks":[{"ticker","side":"Long|Short","entry","stop","target","rationale":"one sentence naming the levels"}]}`);
       raw = r.data.picks;
       note = r.data.note;
@@ -170,6 +171,10 @@ Return JSON: {"note":"one or two sentences on today's market and why you picked 
     if (why) { picks.push({ ...pick, skipped: why }); continue; }
     // Size by intraday risk, and never more than half the capital in one intraday position.
     const qty = Math.max(1, Math.min(Math.floor(riskRs / Math.abs(pick.entry - pick.stop)), Math.floor((cap * 0.5) / pick.entry)));
+    // Charges must leave most of the reward: skip setups where they would eat over a quarter of it.
+    const reward = Math.abs(pick.target - pick.entry) * qty;
+    const cost = tradeCharges({ qty, horizon: "intraday", entry: pick.entry, target: pick.target }, pick.entry, pick.target).total;
+    if (cost > reward * 0.25) { picks.push({ ...pick, skipped: `charges ₹${cost.toFixed(0)} would eat ${Math.round((cost / reward) * 100)}% of the ₹${reward.toFixed(0)} reward` }); continue; }
     const fillsNow = Math.abs(pick.entry - s!.last) / s!.last <= 0.001;
     const t: Trade = {
       id: randomUUID(), ticker, symbol: `${ticker}.NS`, name: ticker, exchange: "NSE", horizon: "intraday",

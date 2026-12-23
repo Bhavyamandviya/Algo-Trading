@@ -196,6 +196,8 @@ export interface Settings {
   intradayRiskPct: number;
   /** Most intraday orders placed per day. */
   intradayMax: number;
+  /** Your income-tax slab, % (intraday profit is taxed as business income at this rate). */
+  taxSlabPct: number;
 }
 
 export interface IntradayPick {
