@@ -31,13 +31,22 @@ export function dayInfo() {
   const name = d.toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "short", timeZone: "UTC" });
   if (wd === 6) return { name, kind: "review" as DayKind, msg: "Review day" };
   if (wd === 0) return { name, kind: "prep" as DayKind, msg: "Prep day, market closed" };
+  if (NSE_HOLIDAYS.has(ymd(d))) return { name, kind: "prep" as DayKind, msg: "NSE holiday, market closed" };
   const msg = mins < 555 ? "Pre-market" : mins < 930 ? "Market open" : "Market closed for the day";
   return { name, kind: "trade" as DayKind, msg };
 }
 
-const isWeekend = (day: string) => [0, 6].includes(new Date(day + "T00:00:00Z").getUTCDay());
+/**
+ * NSE trading holidays that fall on weekdays. Only dates confirmed here are listed: add the year's
+ * list from https://www.nseindia.com/resources/exchange-communication-holidays when it is published.
+ */
+export const NSE_HOLIDAYS = new Set(["2026-12-25"]);
 
-/** Monday–Friday between 9:15 and 15:30 IST (NSE holidays aren't tracked). */
+/** Weekend or NSE holiday: no trading. (Name kept from before holidays were added.) */
+const isWeekend = (day: string) => [0, 6].includes(new Date(day + "T00:00:00Z").getUTCDay()) || NSE_HOLIDAYS.has(day);
+export const isTradingDay = (day: string) => !isWeekend(day);
+
+/** Trading days (not weekends or listed NSE holidays) between 9:15 and 15:30 IST. */
 export function marketOpen() {
   const d = istNow();
   const mins = d.getUTCHours() * 60 + d.getUTCMinutes();

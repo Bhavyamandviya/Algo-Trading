@@ -26,7 +26,8 @@ export async function intradayBars(symbol: string, days = 5): Promise<Candle[]> 
   return c.quotes
     .filter((q) => q.open != null && q.high != null && q.low != null && q.close != null)
     .map((q) => { const s = istStamp(q.date); return { date: s.slice(0, 10), time: s.slice(11), open: q.open!, high: q.high!, low: q.low!, close: q.close!, volume: q.volume ?? 0 }; })
-    .filter((b) => b.time >= "09:15" && b.time < "15:30");
+    // Keep the 15:30 bar: Yahoo posts the official closing price there a few minutes after the close.
+    .filter((b) => b.time >= "09:15" && b.time <= "15:30");
 }
 
 /** Turn what the user typed ("tcs", "Tata Consultancy", "RELIANCE.NS") into a Yahoo symbol. */
