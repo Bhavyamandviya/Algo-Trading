@@ -1,7 +1,7 @@
 import "server-only";
 import { promises as fs } from "fs";
 import path from "path";
-import type { Lesson, Prep, Review, Settings, Trade } from "./types";
+import type { IntradayDay, Lesson, Prep, Review, Settings, Trade } from "./types";
 
 /**
  * App data, as one JSON document.
@@ -20,13 +20,14 @@ export interface DB {
   prep: Record<string, Prep>;
   settings: Settings;
   lessons: Lesson[];
+  intraday: Record<string, IntradayDay>;
 }
 
 const FILE = path.join(process.cwd(), "data", "paper-desk.json");
-const EMPTY: DB = { trades: [], reviews: {}, prep: {}, settings: { capital: 100000, riskPct: 1, watchlist: [] }, lessons: [] };
+const EMPTY: DB = { trades: [], reviews: {}, prep: {}, settings: { capital: 100000, riskPct: 1, watchlist: [], intradayAuto: true, intradayRiskPct: 0.5, intradayMax: 3 }, lessons: [], intraday: {} };
 const KEY = "paper-desk:db", VER = "paper-desk:db:version";
 
-const normalise = (raw: Partial<DB>): DB => ({ ...EMPTY, ...raw, settings: { ...EMPTY.settings, ...raw.settings }, lessons: raw.lessons ?? [] });
+const normalise = (raw: Partial<DB>): DB => ({ ...EMPTY, ...raw, settings: { ...EMPTY.settings, ...raw.settings }, lessons: raw.lessons ?? [], intraday: raw.intraday ?? {} });
 
 /* ---------- Upstash Redis over its REST API (no extra dependency) ---------- */
 

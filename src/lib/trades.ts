@@ -51,7 +51,7 @@ export function evaluate(t: Trade, daily: Candle[], intra: Candle[] | null = nul
   let bars: Candle[] = [
     // A daily bar counts only if the whole session came after the order (placed before 9:15).
     ...daily.filter((b) => (b.date > fromDay || (b.date === fromDay && fromTime < "09:15")) && (!intraStart || b.date < intraStart)),
-    ...(intra ?? []).filter((b) => `${b.date} ${b.time ?? "00:00"}` > from),
+    ...(intra ?? []).filter((b) => `${b.date} ${b.time ?? "00:00"}` > `${fromDay} ${fromTime}`),
   ];
   const session = intraday ? t.expiresOn ?? t.openedOn : null;
   if (session) bars = bars.filter((b) => b.date === session);

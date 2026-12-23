@@ -1,0 +1,193 @@
+import "server-only";
+import { randomUUID } from "crypto";
+import { z } from "zod";
+import { research } from "./ai";
+import { marketOpen, todayIST } from "./dates";
+import { atr as atrSeries } from "./indicators";
+import { activeLessons, lessonsPrompt } from "./lessons";
+import { history, intradayBars } from "./market";
+import { mutate, read } from "./store";
+import { istStamp } from "./trades";
+import type { Candle, IntradayDay, IntradayPick, Trade } from "./types";
+
+/**
+ * Daily intraday desk for stocks (paper only). After the first 15 minutes of trading it scans
+ * your watchlist, Sunday prep's intraday picks and a few very liquid Nifty stocks on real
+ * 5-minute and daily data, picks up to `intradayMax` setups, and places them as pending
+ * intraday paper orders that expire at today's close.
+ */
+const LIQUID = ["RELIANCE", "HDFCBANK", "ICICIBANK", "INFY", "TCS", "SBIN", "AXISBANK", "BHARTIARTL", "LT", "TATASTEEL", "BAJFINANCE", "M&M"];
+
+interface Scan {
+  ticker: string;
+  last: number; vwap: number; orHigh: number; orLow: number; dayHigh: number; dayLow: number; open: number;
+  prevHigh: number; prevLow: number; prevClose: number; pivot: number; r1: number; s1: number;
+  atr: number; atrPct: number; gapPct: number; changePct: number; turnoverCr: number; relVol: number;
+  trend: string; score: number; summary: string;
+}
+
+const r2 = (v: number) => Math.round(v * 100) / 100;
+const sessionFraction = (time: string) => {
+  const [h, m] = time.split(":").map(Number);
+  return Math.min(1, Math.max(0.05, (h * 60 + m - 555) / 375));
+};
+
+async function scan(ticker: string, today: string): Promise<Scan | null> {
+  try {
+    const sym = `${ticker}.NS`;
+    const [daily, intra] = await Promise.all([history(sym, 90), intradayBars(sym, 2)]);
+    const prev = daily.filter((b) => b.date < today);
+    const day = intra.filter((b) => b.date === today);
+    if (prev.length < 25 || day.length < 3) return null;
+    const p = prev[prev.length - 1];
+    const a = atrSeries(prev).at(-1) ?? null;
+    if (!a) return null;
+    let pv = 0, v = 0;
+    for (const b of day) { const tp = (b.high + b.low + b.close) / 3; pv += tp * b.volume; v += b.volume; }
+    const last = day[day.length - 1].close;
+    const or = day.filter((b) => (b.time ?? "") < "09:30");
+    const avgVol = prev.slice(-20).reduce((s, b) => s + b.volume, 0) / 20;
+    const sma20 = prev.slice(-20).reduce((s, b) => s + b.close, 0) / 20;
+    const pivot = (p.high + p.low + p.close) / 3;
+    const s: Scan = {
+      ticker, last, vwap: v ? pv / v : last, open: day[0].open,
+      orHigh: Math.max(...(or.length ? or : day.slice(0, 3)).map((b) => b.high)),
+      orLow: Math.min(...(or.length ? or : day.slice(0, 3)).map((b) => b.low)),
+      dayHigh: Math.max(...day.map((b) => b.high)), dayLow: Math.min(...day.map((b) => b.low)),
+      prevHigh: p.high, prevLow: p.low, prevClose: p.close, pivot, r1: 2 * pivot - p.low, s1: 2 * pivot - p.high,
+      atr: a, atrPct: (a / p.close) * 100,
+      gapPct: ((day[0].open - p.close) / p.close) * 100, changePct: ((last - p.close) / p.close) * 100,
+      turnoverCr: (avgVol * p.close) / 1e7,
+      relVol: avgVol ? v / (avgVol * sessionFraction(day[day.length - 1].time ?? "15:30")) : 1,
+      trend: p.close > sma20 ? "above 20 DMA" : "below 20 DMA",
+      score: 0, summary: "",
+    };
+    // Prefer stocks that move enough to trade, trade enough to fill, and are already showing direction.
+    const aligned = (s.last > s.vwap && s.last > s.orHigh) || (s.last < s.vwap && s.last < s.orLow);
+    s.score = Math.min(s.atrPct, 4) + Math.min(Math.abs(s.gapPct), 3) + Math.min(s.relVol, 3) + (aligned ? 2 : 0) - (s.turnoverCr < 50 ? 5 : 0);
+    s.summary = `₹${r2(last)} (${s.changePct.toFixed(2)}% today, gap ${s.gapPct.toFixed(2)}%), VWAP ${r2(s.vwap)}, opening range ${r2(s.orLow)}–${r2(s.orHigh)}, day range ${r2(s.dayLow)}–${r2(s.dayHigh)}, previous day H ${r2(p.high)} L ${r2(p.low)} C ${r2(p.close)}, pivot ${r2(pivot)} (S1 ${r2(s.s1)}, R1 ${r2(s.r1)}), daily ATR ${r2(a)} (${s.atrPct.toFixed(1)}%), volume ${s.relVol.toFixed(1)}× normal for this time, ${s.trend}, avg turnover ₹${Math.round(s.turnoverCr)} Cr/day`;
+    return s;
+  } catch {
+    return null;
+  }
+}
+
+const PickSchema = z.object({
+  note: z.string(),
+  picks: z.array(z.object({
+    ticker: z.string(), side: z.string(),
+    entry: z.coerce.number(), stop: z.coerce.number(), target: z.coerce.number(),
+    rationale: z.string(),
+  })),
+});
+
+/** Reject setups that don't fit an intraday trade on the real numbers. */
+function validate(p: { side: string; entry: number; stop: number; target: number }, s: Scan): string | null {
+  const long = /long|buy/i.test(p.side);
+  if (long ? !(p.stop < p.entry && p.entry < p.target) : !(p.target < p.entry && p.entry < p.stop)) return "levels on the wrong side";
+  if (Math.abs(p.entry - s.last) / s.last > 0.015) return "entry more than 1.5% from the price";
+  const risk = Math.abs(p.entry - p.stop);
+  if (risk < s.atr * 0.15) return "stop inside normal noise (under 0.15× ATR)";
+  if (risk > s.atr * 0.9) return "stop too wide for intraday (over 0.9× ATR)";
+  if (Math.abs(p.target - p.entry) / risk < 1.3) return "reward under 1.3× the risk";
+  return null;
+}
+
+/** Rule-based fallback: opening-range breakout in the direction of VWAP, 2:1 reward. */
+function rulePicks(scans: Scan[]): z.infer<typeof PickSchema>["picks"] {
+  return scans.flatMap((s) => {
+    const risk = s.atr * 0.35;
+    if (s.last > s.orHigh && s.last > s.vwap) return [{ ticker: s.ticker, side: "Long", entry: r2(s.last), stop: r2(s.last - risk), target: r2(s.last + 2 * risk), rationale: `Broke above the opening range (${r2(s.orHigh)}) and trades above VWAP (${r2(s.vwap)}). Stop 0.35× ATR below entry, target 2× the risk.` }];
+    if (s.last < s.orLow && s.last < s.vwap) return [{ ticker: s.ticker, side: "Short", entry: r2(s.last), stop: r2(s.last + risk), target: r2(s.last - 2 * risk), rationale: `Broke below the opening range (${r2(s.orLow)}) and trades below VWAP (${r2(s.vwap)}). Stop 0.35× ATR above entry, target 2× the risk.` }];
+    return [];
+  });
+}
+
+const running = globalThis as unknown as { __pdIntradayRun?: Promise<IntradayDay> | null };
+
+/** Run today's scan once (or again with force) and place its paper orders. */
+export function runIntradayDesk(force = false): Promise<IntradayDay> {
+  running.__pdIntradayRun ??= run(force).finally(() => { running.__pdIntradayRun = null; });
+  return running.__pdIntradayRun;
+}
+
+async function run(force: boolean): Promise<IntradayDay> {
+  const today = todayIST();
+  const db = await read();
+  if (!force && db.intraday[today]) return db.intraday[today];
+  if (!marketOpen()) throw new Error("The intraday scan runs during market hours (Mon–Fri 9:15 AM–3:30 PM IST).");
+  const now = istStamp();
+  if (now.slice(11) < "09:30") throw new Error("Wait until 9:30 AM so the 15-minute opening range has formed.");
+  if (now.slice(11) >= "14:30") throw new Error("It's after 2:30 PM: too late to start new intraday trades today.");
+
+  const prepIntraday = Object.values(db.prep).sort((a, b) => b.week.localeCompare(a.week))[0]?.stocks.filter((s) => s.horizon === "intraday").map((s) => s.ticker) ?? [];
+  const tickers = [...new Set([...db.settings.watchlist, ...prepIntraday, ...LIQUID])].slice(0, 24);
+  const scans = (await Promise.all(tickers.map((t) => scan(t, today)))).filter((s): s is Scan => !!s && s.turnoverCr >= 50 && s.atrPct >= 0.8);
+  scans.sort((a, b) => b.score - a.score);
+  const shortlist = scans.slice(0, 8);
+  const max = db.settings.intradayMax ?? 3;
+  const lessons = activeLessons(db.lessons, db.trades, db.settings.riskPct);
+  // Skip stocks already traded intraday today or already held (open or pending) in any trade, so one stock never gets a double position.
+  const busy = new Set(db.trades.filter((t) => t.status === "open" || t.status === "pending" || (t.horizon === "intraday" && t.openedOn === today && t.status !== "cancelled")).map((t) => t.ticker));
+
+  let raw: z.infer<typeof PickSchema>["picks"] = [];
+  let note = "";
+  let by = "Rules: opening-range breakout with VWAP";
+  if (shortlist.length) {
+    try {
+      const nifty = await intradayBars("^NSEI", 2).catch(() => [] as Candle[]);
+      const nd = nifty.filter((b) => b.date === today), np = nifty.filter((b) => b.date < today).at(-1);
+      const market = nd.length && np ? `Nifty 50 at ${r2(nd.at(-1)!.close)} (${(((nd.at(-1)!.close - np.close) / np.close) * 100).toFixed(2)}% today, opened ${(((nd[0].open - np.close) / np.close) * 100).toFixed(2)}%).` : "Nifty data unavailable.";
+      const r = await research(PickSchema, `Today is ${today}, time ${now.slice(11)} IST. You are picking INTRADAY paper trades in NSE cash stocks for a learner (educational, not advice). ${market}
+Real data now (5-minute and daily candles):
+${shortlist.map((s) => `- ${s.ticker}: ${s.summary}`).join("\n")}
+${lessonsPrompt(lessons).replace('if this setup breaks any of them, say which in "ruleWarnings"', "skip setups that break them")}
+Pick at most ${max} setups, only where the picture is clear: e.g. opening-range breakout or breakdown with VWAP agreeing, a pullback to VWAP in a trending stock, or a rejection at the previous day's high/low or pivot. Longs or shorts (intraday shorts are allowed). Skip everything if nothing is clear, and say why in "note".
+Rules: entry within 1% of the current price; stop beyond a real level, between 0.2× and 0.8× the daily ATR from entry; target at least 1.5× the risk and realistic before 3:15 PM.
+Return JSON: {"note":"one or two sentences on today's market and why you picked these","picks":[{"ticker","side":"Long|Short","entry","stop","target","rationale":"one sentence naming the levels"}]}`);
+      raw = r.data.picks;
+      note = r.data.note;
+      by = r.by;
+    } catch (e) {
+      note = `AI picks unavailable (${e instanceof Error ? e.message : e}); used the rule-based scan instead.`;
+      raw = rulePicks(shortlist);
+    }
+  } else {
+    note = "No stock passed the liquidity and movement filters yet.";
+  }
+
+  const picks: IntradayPick[] = [];
+  const orders: Trade[] = [];
+  const cap = db.settings.capital;
+  const riskRs = (cap * (db.settings.intradayRiskPct ?? 0.5)) / 100;
+  for (const p of raw) {
+    if (orders.length >= max) break;
+    const ticker = p.ticker.toUpperCase().replace(/\.NS$/, "");
+    const s = shortlist.find((x) => x.ticker === ticker);
+    const side = /short|sell/i.test(p.side) ? "Short" : "Long";
+    const pick: IntradayPick = { ticker, side, entry: r2(p.entry), stop: r2(p.stop), target: r2(p.target), rationale: p.rationale };
+    const why = !s ? "not in today's scanned list" : busy.has(ticker) ? "already holding it, or already traded it today" : validate(p, s);
+    if (why) { picks.push({ ...pick, skipped: why }); continue; }
+    // Size by intraday risk, and never more than half the capital in one intraday position.
+    const qty = Math.max(1, Math.min(Math.floor(riskRs / Math.abs(pick.entry - pick.stop)), Math.floor((cap * 0.5) / pick.entry)));
+    const fillsNow = Math.abs(pick.entry - s!.last) / s!.last <= 0.001;
+    const t: Trade = {
+      id: randomUUID(), ticker, symbol: `${ticker}.NS`, name: ticker, exchange: "NSE", horizon: "intraday",
+      openedOn: today, openedAt: now, entry: pick.entry, stop: pick.stop, target: pick.target, qty,
+      status: fillsNow ? "open" : "pending",
+      ...(fillsNow ? { fillPrice: r2(s!.last), filledOn: today, filledAt: now } : { trigger: pick.entry < s!.last ? "below" : "above", expiresOn: today }),
+      bias: side === "Long" ? "Bullish" : "Bearish",
+      scores: { technical: Math.round(Math.min(100, s!.score * 10)), fundamental: null, moneyFlow: null },
+      thesis: `Intraday desk ${now.slice(11)}: ${pick.rationale}`,
+      signals: { technical: [{ label: "Intraday snapshot", value: s!.summary, signal: side === "Long" ? "Bullish" : "Bearish" }], fundamental: [], moneyFlow: [] },
+      lastPrice: s!.last, lastChecked: now,
+    };
+    orders.push(t);
+    busy.add(ticker);
+    picks.push({ ...pick, tradeId: t.id });
+  }
+
+  const record: IntradayDay = { date: today, ranAt: now, by, note, scanned: scans.map((s) => s.ticker), picks };
+  await mutate((d) => { d.trades.push(...orders); d.intraday[today] = record; });
+  return record;
+}

@@ -1,7 +1,7 @@
 import "server-only";
 import * as groww from "./groww";
 import { errMessage } from "./http";
-import { history } from "./market";
+import { history, intradayBars } from "./market";
 import { mutate, read } from "./store";
 import { todayIST } from "./dates";
 import { evaluate, istStamp, type TradeUpdate } from "./trades";
@@ -41,6 +41,7 @@ async function run(): Promise<UpdateResult> {
   let ltps: Record<string, number> = {};
   const missing: string[] = [];
   let growwNote: string | null = null;
+  let yahooIntra = 0;
 
   await Promise.all(symbols.map(async (s) => {
     try { daily.set(s, await history(s, 400)); } catch { missing.push(s.replace(/\.(NS|BO)$/, "")); }
@@ -59,6 +60,18 @@ async function run(): Promise<UpdateResult> {
     }
   }
 
+  // Without Groww data, use Yahoo's free 5-minute candles (about 60 days back) for recent trades,
+  // so fills, stops and targets are checked minute by minute, not on daily highs and lows.
+  await Promise.all(symbols.filter((s) => !intra.has(s)).map(async (s) => {
+    const earliest = Math.min(...open.filter((o) => o.symbol === s).map((o) => Date.parse(o.openedOn + "T00:00:00+05:30")));
+    const days = Math.ceil((Date.now() - earliest) / DAY) + 1;
+    if (days > 55) return; // older trades keep using daily bars for the early part
+    try {
+      const bars = await intradayBars(s, days);
+      if (bars.length) { intra.set(s, bars); yahooIntra++; }
+    } catch { /* daily bars still work */ }
+  }));
+
   const counts = await mutate((db) => {
     let updated = 0, closed = 0, filled = 0, expired = 0;
     for (const t of db.trades) {
@@ -75,5 +88,5 @@ async function run(): Promise<UpdateResult> {
     }
     return { updated, closed, filled, expired };
   });
-  return ({ ...counts, missing, source: intra.size ? "groww" : "yahoo", growwNote, at: istStamp() });
+  return ({ ...counts, missing, source: intra.size > yahooIntra ? "groww" : "yahoo", growwNote, at: istStamp() });
 }

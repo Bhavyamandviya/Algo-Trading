@@ -1,4 +1,6 @@
 import { istNow, marketOpen } from "./dates";
+import { runIntradayDesk } from "./intradayDesk";
+import { read } from "./store";
 import { updatePositions } from "./updatePositions";
 
 /**
@@ -15,6 +17,18 @@ async function tick() {
   const mins = now.getUTCHours() * 60 + now.getUTCMinutes();
   const afterClose = mins >= 932 && mins < 960 && ![0, 6].includes(now.getUTCDay()) && g.__paperDeskClosedFor !== day;
   if (!marketOpen() && !afterClose) return;
+  // Daily intraday desk: once a day between 9:35 and 2:30, if switched on and not yet run.
+  if (marketOpen() && mins >= 575 && mins < 870) {
+    try {
+      const db = await read();
+      if (db.settings.intradayAuto && !db.intraday[day]) {
+        const r = await runIntradayDesk();
+        console.log(`[paper-desk] intraday desk ${r.ranAt}: ${r.picks.filter((p) => p.tradeId).length} orders placed from ${r.scanned.length} stocks (${r.by})`);
+      }
+    } catch (e) {
+      console.error("[paper-desk] intraday desk failed:", e instanceof Error ? e.message : e);
+    }
+  }
   try {
     const r = await updatePositions();
     if (afterClose) g.__paperDeskClosedFor = day;

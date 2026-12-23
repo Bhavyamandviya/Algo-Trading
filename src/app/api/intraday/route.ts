@@ -1,0 +1,23 @@
+import { todayIST } from "@/lib/dates";
+import { errMessage, fail, ok } from "@/lib/http";
+import { runIntradayDesk } from "@/lib/intradayDesk";
+import { read } from "@/lib/store";
+
+export const maxDuration = 300;
+
+/** Today's intraday desk (if it has run), recent days, and the settings that control it. */
+export async function GET() {
+  const db = await read();
+  const days = Object.values(db.intraday).sort((a, b) => b.date.localeCompare(a.date)).slice(0, 10);
+  const { intradayAuto, intradayRiskPct, intradayMax, capital } = db.settings;
+  return ok({ today: db.intraday[todayIST()] ?? null, days, settings: { intradayAuto, intradayRiskPct, intradayMax, capital } });
+}
+
+/** Run today's scan now (again, if it already ran) and place the paper orders. */
+export async function POST() {
+  try {
+    return ok(await runIntradayDesk(true));
+  } catch (e) {
+    return fail(errMessage(e), 400);
+  }
+}

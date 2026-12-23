@@ -190,4 +190,30 @@ export interface Settings {
   capital: number;
   riskPct: number;
   watchlist: string[];
+  /** Run the intraday scan by itself each trading morning and place its paper orders. */
+  intradayAuto: boolean;
+  /** Risk per intraday trade, % of capital (separate from swing trades). */
+  intradayRiskPct: number;
+  /** Most intraday orders placed per day. */
+  intradayMax: number;
+}
+
+export interface IntradayPick {
+  ticker: string;
+  side: "Long" | "Short";
+  entry: number;
+  stop: number;
+  target: number;
+  rationale: string;
+  tradeId?: string;
+  skipped?: string;
+}
+
+export interface IntradayDay {
+  date: string;
+  ranAt: string;
+  by: string;
+  note: string;
+  scanned: string[];
+  picks: IntradayPick[];
 }

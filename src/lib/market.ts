@@ -15,6 +15,20 @@ export async function history(symbol: string, days = 420): Promise<Candle[]> {
     .map((q) => ({ date: istDay(q.date), open: q.open!, high: q.high!, low: q.low!, close: q.close!, volume: q.volume ?? 0 }));
 }
 
+const istStamp = (d: Date) => new Date(d.getTime() + 5.5 * 3600e3).toISOString().slice(0, 16).replace("T", " ");
+
+/**
+ * 5-minute candles from Yahoo (free, close to live), oldest first, IST date and time.
+ * Yahoo keeps about 60 days of 5-minute data. Only bars inside the 9:15–15:30 session are kept.
+ */
+export async function intradayBars(symbol: string, days = 5): Promise<Candle[]> {
+  const c = await yf.chart(symbol, { period1: new Date(Date.now() - Math.min(days, 59) * DAY), interval: "5m" });
+  return c.quotes
+    .filter((q) => q.open != null && q.high != null && q.low != null && q.close != null)
+    .map((q) => { const s = istStamp(q.date); return { date: s.slice(0, 10), time: s.slice(11), open: q.open!, high: q.high!, low: q.low!, close: q.close!, volume: q.volume ?? 0 }; })
+    .filter((b) => b.time >= "09:15" && b.time < "15:30");
+}
+
 /** Turn what the user typed ("tcs", "Tata Consultancy", "RELIANCE.NS") into a Yahoo symbol. */
 export async function resolveSymbol(input: string, exchange: "NSE" | "BSE" = "NSE"): Promise<string> {
   const q = input.trim().toUpperCase();
