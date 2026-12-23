@@ -90,9 +90,23 @@ async function loadFile(): Promise<DB> {
 
 async function saveFile(db: DB) {
   await fs.mkdir(path.dirname(FILE), { recursive: true });
-  const tmp = FILE + ".tmp";
+  const tmp = `${FILE}.${process.pid}.${Date.now()}.tmp`;
   await fs.writeFile(tmp, JSON.stringify(db, null, 2));
-  await fs.rename(tmp, FILE);
+  // On Windows, replacing a file fails (EPERM/EBUSY) while another request has it open for reading.
+  // Retry briefly; that read finishes within milliseconds.
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await fs.rename(tmp, FILE);
+      return;
+    } catch (e) {
+      const code = (e as NodeJS.ErrnoException).code;
+      if ((code !== "EPERM" && code !== "EBUSY" && code !== "EACCES") || attempt >= 8) {
+        await fs.rm(tmp, { force: true }).catch(() => {});
+        throw e;
+      }
+      await new Promise((r) => setTimeout(r, 40 * (attempt + 1)));
+    }
+  }
 }
 
 /* ---------- public API ---------- */
