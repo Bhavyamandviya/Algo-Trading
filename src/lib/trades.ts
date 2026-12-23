@@ -55,7 +55,7 @@ const sessionOver = (day: string, now: string) => now.slice(0, 10) > day || (now
  * Filled trades close at the first stop or target touch. A gap past either level exits at the open.
  * If one bar touches both, it counts as a stop, since we can't know which came first; on the bar the
  * order filled, only the stop is checked, for the same reason. Intraday trades close at the session's
- * last price. Uses 5-minute bars (Groww) where available and daily bars (Yahoo) for anything older.
+ * official closing price, once it is published. Uses 5-minute bars (Groww) where available and daily bars (Yahoo) for anything older.
  */
 export function evaluate(t: Trade, daily: Candle[], intra: Candle[] | null = null, ltp: number | null = null, now = istStamp()): TradeUpdate | null {
   const intraday = t.horizon === "intraday";
@@ -113,8 +113,16 @@ export function evaluate(t: Trade, daily: Candle[], intra: Candle[] | null = nul
   }
 
   if (session && sessionOver(session, now)) {
-    const dayBar = bars[bars.length - 1];
-    if (dayBar) return { ...upd, status: "closed", exit: dayBar.close, closedOn: session, exitReason: "Intraday close", lastPrice: dayBar.close, lastChecked: stamp(dayBar) };
+    // Close at the session's official closing price, not the last 5-minute bar seen. Yahoo posts it
+    // as a 15:30 bar a few minutes after the close; until then the 15:25 bar is still changing.
+    // Groww has no 15:30 bar, so after 16:00 fall back to the day's daily close.
+    const closeBar = (intra ?? []).find((b) => b.date === session && (b.time ?? "") >= "15:30")
+      ?? (now.slice(0, 10) > session || now.slice(11) >= "16:00"
+        ? daily.find((b) => b.date === session) : undefined);
+    if (closeBar) {
+      const exit = r2(closeBar.close);
+      return { ...upd, status: "closed", exit, closedOn: session, exitReason: "Intraday close", lastPrice: exit, lastChecked: `${session} 15:30` };
+    }
   }
   const m = mark();
   return Object.keys(upd).length || Object.keys(m).length ? { ...upd, ...m } : null;
