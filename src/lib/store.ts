@@ -1,7 +1,7 @@
 import "server-only";
 import { promises as fs } from "fs";
 import path from "path";
-import type { IntradayDay, Lesson, Prep, Review, Settings, Trade } from "./types";
+import type { Alert, IntradayDay, Lesson, Prep, Review, Settings, Trade, Watchlist } from "./types";
 
 /**
  * App data, as one JSON document.
@@ -21,13 +21,16 @@ export interface DB {
   settings: Settings;
   lessons: Lesson[];
   intraday: Record<string, IntradayDay>;
+  /** Named lists besides the main one (settings.watchlist, which the intraday desk and Sunday prep use). */
+  watchlists: Watchlist[];
+  alerts: Alert[];
 }
 
 const FILE = path.join(process.cwd(), "data", "paper-desk.json");
-const EMPTY: DB = { trades: [], reviews: {}, prep: {}, settings: { capital: 100000, riskPct: 1, watchlist: [], intradayAuto: true, intradayRiskPct: 0.5, intradayMax: 3, taxSlabPct: 30 }, lessons: [], intraday: {} };
+const EMPTY: DB = { trades: [], reviews: {}, prep: {}, settings: { capital: 100000, riskPct: 1, watchlist: [], intradayAuto: true, intradayRiskPct: 0.5, intradayMax: 3, taxSlabPct: 30 }, lessons: [], intraday: {}, watchlists: [], alerts: [] };
 const KEY = "paper-desk:db", VER = "paper-desk:db:version";
 
-const normalise = (raw: Partial<DB>): DB => ({ ...EMPTY, ...raw, settings: { ...EMPTY.settings, ...raw.settings }, lessons: raw.lessons ?? [], intraday: raw.intraday ?? {} });
+const normalise = (raw: Partial<DB>): DB => ({ ...EMPTY, ...raw, settings: { ...EMPTY.settings, ...raw.settings }, lessons: raw.lessons ?? [], intraday: raw.intraday ?? {}, watchlists: raw.watchlists ?? [], alerts: raw.alerts ?? [] });
 
 /* ---------- Upstash Redis over its REST API (no extra dependency) ---------- */
 
@@ -111,16 +114,18 @@ async function saveFile(db: DB) {
 
 /* ---------- public API ---------- */
 
-let queue: Promise<unknown> = Promise.resolve();
+// On globalThis: the background job and the API routes load this module separately, and two queues
+// writing the same file could overwrite each other's changes.
+const q = globalThis as unknown as { __pdStoreQueue?: Promise<unknown> };
 
 export async function read(): Promise<DB> {
-  await queue.catch(() => {});
+  await q.__pdStoreQueue?.catch(() => {});
   return redisConfig() ? (await loadRedis()).db : loadFile();
 }
 
 /** Run a mutation atomically against the stored data. */
 export function mutate<T>(fn: (db: DB) => T | Promise<T>): Promise<T> {
-  const run = queue.then(async () => {
+  const run = (q.__pdStoreQueue ?? Promise.resolve()).then(async () => {
     if (!redisConfig()) {
       const db = await loadFile();
       const out = await fn(db);
@@ -140,6 +145,6 @@ export function mutate<T>(fn: (db: DB) => T | Promise<T>): Promise<T> {
     }
     throw new Error("Couldn't save: the data kept changing underneath. Try again.");
   });
-  queue = run.catch(() => {});
+  q.__pdStoreQueue = run.catch(() => {});
   return run;
 }

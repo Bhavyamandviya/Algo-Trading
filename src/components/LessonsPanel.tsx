@@ -4,7 +4,7 @@ import { api } from "@/components/ui";
 import { niceDate } from "@/lib/dates";
 import type { Lesson } from "@/lib/types";
 
-const SOURCE: Record<Lesson["source"], string> = { record: "From your results", review: "Weekly review rule", you: "Your rule" };
+const SOURCE: Record<Lesson["source"], string> = { record: "From your results", review: "Weekly review rule", you: "Your rule", book: "From the trading books (built in)" };
 
 /** What the app has learned, and is applying to every new analysis and Sunday prep. */
 export default function LessonsPanel({ refreshKey = 0 }: { refreshKey?: number }) {
@@ -34,7 +34,7 @@ export default function LessonsPanel({ refreshKey = 0 }: { refreshKey?: number }
             <tr key={l.id} style={{ opacity: l.active ? 1 : 0.5 }}>
               <td>{l.text}<div className="note">{SOURCE[l.source]}{l.week ? `, week of ${niceDate(l.week)}` : ""}{l.createdOn && l.source === "you" ? `, added ${niceDate(l.createdOn)}` : ""}</div></td>
               <td style={{ whiteSpace: "nowrap", width: "1%" }}>
-                {l.source === "record" ? <span className="meta">Updates itself</span> : (
+                {l.source === "record" ? <span className="meta">Updates itself</span> : l.source === "book" ? <span className="meta">Built in</span> : (
                   <>
                     <button type="button" className="mini" onClick={() => patch(l.id, { active: !l.active })}>{l.active ? "Turn off" : "Turn on"}</button>{" "}
                     <button type="button" className="mini" onClick={() => patch(l.id, { remove: true })}>Delete</button>

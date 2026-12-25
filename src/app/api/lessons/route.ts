@@ -1,13 +1,14 @@
 import { randomUUID } from "crypto";
 import { todayIST } from "@/lib/dates";
 import { body, fail, ok } from "@/lib/http";
+import { BOOK_LESSONS } from "@/lib/bookRules";
 import { recordLessons } from "@/lib/lessons";
 import { mutate, read } from "@/lib/store";
 
 /** Lessons worked out from your record (always on) plus stored review rules and your own. */
 export async function GET() {
   const db = await read();
-  return ok({ record: recordLessons(db.trades, db.settings.riskPct), stored: [...db.lessons].reverse() });
+  return ok({ record: [...recordLessons(db.trades, db.settings.riskPct), ...BOOK_LESSONS], stored: [...db.lessons].reverse() });
 }
 
 /** Add your own rule. */

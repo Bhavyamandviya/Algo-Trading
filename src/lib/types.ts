@@ -1,3 +1,5 @@
+import type { PatternHit, Zone } from "./patterns";
+
 export type Horizon = "intraday" | "1-3m" | "4-6m" | "6-12m" | "1y+";
 
 export const HORIZONS: Record<Horizon, { label: string; prompt: string }> = {
@@ -27,6 +29,23 @@ export interface Candle {
   close: number;
   volume: number;
 }
+
+export interface QuarterRow { period: string; revenueCr: number | null; profitCr: number | null; revenueYoY: number | null; profitYoY: number | null; marginPct: number | null }
+
+export interface DeliveryInfo { date: string; pct: number; avgPct: number | null; days: number }
+
+/** F&O picture of one stock or index at the last published close (NSE's end-of-day file). */
+export interface FnoInfo {
+  symbol: string; date: string; spot: number; lot: number;
+  future: { expiry: string; close: number; pricePct: number; oi: number; oiPct: number; buildup: string; signal: string; note: string } | null;
+  options: {
+    expiry: string; pcrOi: number | null; pcrVol: number | null; maxPain: number;
+    callWalls: { strike: number; oi: number }[]; putWalls: { strike: number; oi: number }[];
+    chain: { strike: number; ceOi: number; ceChg: number; cePx: number; peOi: number; peChg: number; pePx: number }[];
+  } | null;
+}
+
+export interface FeedItem { kind: "News" | "Results" | "Corporate action"; date: string; title: string; url?: string; source: string; upcoming?: boolean }
 
 export interface Setup {
   entry: number;
@@ -66,6 +85,25 @@ export interface IntradayView {
   dayLow: number;
   last: number;
   prevDay: { date: string; high: number; low: number; close: number } | null;
+  /** VWAP ± 1 and 2 volume-weighted standard deviations. */
+  bands?: { up1: number[]; lo1: number[]; up2: number[]; lo2: number[] };
+  source?: string;
+}
+
+/** A line drawn on a chart, in candle-index space of the candles shown. */
+export interface ChartLine { label: string; x1: number; y1: number; x2: number; y2: number; kind: "Support" | "Resistance"; broken: boolean }
+
+export interface Scenario {
+  name: string;
+  bias: string;
+  trigger: string;
+  entry: number;
+  stop: number;
+  target: number;
+  /** Reward ÷ risk, worked out by the app. */
+  rr: number;
+  invalidation: string;
+  odds: string;
 }
 
 export interface Analysis {
@@ -80,7 +118,21 @@ export interface Analysis {
   asOf: string;
   horizon: Horizon;
   candles: Candle[];
-  overlays: { sma20: (number | null)[]; sma50: (number | null)[] };
+  overlays: {
+    sma20: (number | null)[]; sma50: (number | null)[];
+    ema200?: (number | null)[]; bbUpper?: (number | null)[]; bbLower?: (number | null)[]; supertrend?: (number | null)[];
+  };
+  /** Chart reading done in code (src/lib/patterns.ts), not by the AI. */
+  chartRead?: { hits: PatternHit[]; zones: Zone[]; lines: ChartLine[]; structure: string; stage: string | null };
+  weekly?: { candles: Candle[]; sma10: (number | null)[]; sma30: (number | null)[] };
+  /** Bullish and bearish paths with levels; the analysis gives these instead of a buy/sell call. */
+  scenarios?: Scenario[];
+  confidence?: string;
+  uncertainty?: string[];
+  quarters?: QuarterRow[];
+  fno?: FnoInfo;
+  feed?: FeedItem[];
+  setups?: SetupRecord[];
   bias: string;
   scores: { technical: number; fundamental: number | null; moneyFlow: number | null };
   technicals: MetricRow[];
@@ -180,8 +232,8 @@ export interface Prep {
 export interface Lesson {
   id: string;
   text: string;
-  /** record: worked out from your trades; review: a weekly review rule; you: added by you */
-  source: "record" | "review" | "you";
+  /** record: worked out from your trades; review: a weekly review rule; you: added by you; book: built-in rule from trading books */
+  source: "record" | "review" | "you" | "book";
   week?: string;
   createdOn: string;
   active: boolean;
@@ -195,10 +247,37 @@ export interface Settings {
   intradayAuto: boolean;
   /** Risk per intraday trade, % of capital (separate from swing trades). */
   intradayRiskPct: number;
-  /** Most intraday orders placed per day. */
+  /** Most intraday trades open (or waiting to fill) at once; up to twice this many a day. */
   intradayMax: number;
   /** Your income-tax slab, % (intraday profit is taxed as business income at this rate). */
   taxSlabPct: number;
+  /** Place paper orders for the research agent's picks by itself. Off unless you switch it on. */
+  researchAuto?: boolean;
+  /** Also send fired alerts by email. Off unless you switch it on (needs keys in .env). */
+  alertEmail?: boolean;
+}
+
+export interface Watchlist { id: string; name: string; tickers: string[] }
+
+export type AlertKind = "price_above" | "price_below" | "day_up" | "day_down" | "rsi_above" | "rsi_below" | "ma_above" | "ma_below" | "setup";
+export interface Alert {
+  id: string; ticker: string; kind: AlertKind;
+  /** Price, %, RSI level, or moving-average length. Unused for "setup". */
+  value: number;
+  note?: string; createdAt: string; active: boolean;
+  firedAt?: string; firedText?: string; seen?: boolean;
+}
+
+export interface ResearchPick {
+  ticker: string; symbol: string; name: string; industry: string;
+  setup: string; setupName: string; firedOn: string;
+  entry: number; stop: number; target: number;
+  why: string[]; risks: string[]; conviction: string; facts: MetricRow[]; techScore?: number; tradeId?: string;
+  outcome?: { status: "Waiting" | "Open" | "Target" | "Stop" | "Time up" | "Other exit"; r: number | null; days: number };
+}
+export interface ResearchRun {
+  id: string; session: string; ranAt: string; by: string; marketUp: boolean; marketNote: string;
+  screened: number; fired: number; picks: ResearchPick[]; passed: { ticker: string; reason: string }[]; note?: string;
 }
 
 export interface IntradayPick {
@@ -210,6 +289,8 @@ export interface IntradayPick {
   rationale: string;
   tradeId?: string;
   skipped?: string;
+  /** Time (IST) of the scan that made this pick. */
+  at?: string;
 }
 
 export interface IntradayDay {
@@ -219,4 +300,37 @@ export interface IntradayDay {
   note: string;
   scanned: string[];
   picks: IntradayPick[];
+  /** Times (IST) the desk scanned today; it scans again while intraday slots are free. */
+  runs?: string[];
 }
+
+export interface BtTrade {
+  ticker: string; setup: string; side: "Long" | "Short"; entryDate: string; exitDate: string;
+  entryTime?: string; exitTime?: string; entry: number; stop: number; exit: number; qty: number;
+  /** After charges and slippage. */
+  net: number; charges: number;
+  /** Net result in units of the planned risk. */
+  r: number;
+  reason: string;
+}
+
+export interface BacktestStats {
+  trades: number; winRate: number; avgR: number;
+  /** 95% range for the true average R. If it includes 0, the result could be luck. */
+  rLow: number | null; rHigh: number | null;
+  profitFactor: number | null; net: number; gross: number; charges: number; returnPct: number; maxDrawdownPct: number; maxDrawdown: number;
+}
+
+export interface BacktestResult {
+  kind: "swing" | "intraday"; ranAt: string; from: string; to: string; stocks: number; sessions: number; capital: number;
+  settings: string[]; notes: string[];
+  main: BacktestStats; equity: { date: string; value: number }[]; trades: BtTrade[];
+  /** Swing: each setup, first/later half. Intraday: rule variants. */
+  tables: { title: string; note: string; rows: { label: string; stats: BacktestStats }[] }[];
+  /** Swing: account return, %, across 40 random orders of taking the same signals (10th, 50th and 90th of 100). */
+  luck?: { low: number; mid: number; high: number };
+  benchmark?: { label: string; returnPct: number; maxDrawdownPct: number };
+}
+
+/** How one mechanical swing setup has done, in this stock and across all stored stocks. */
+export interface SetupRecord { id: string; name: string; rule: string; firedOn: string | null; stock: BacktestStats | null; market: BacktestStats | null; anyDay: BacktestStats | null }

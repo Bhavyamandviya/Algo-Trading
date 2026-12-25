@@ -1,5 +1,6 @@
 import "server-only";
 import YahooFinance from "yahoo-finance2";
+import { cachedHistory } from "./historyStore";
 import type { Candle, MetricRow } from "./types";
 
 const yf = new YahooFinance({ suppressNotices: ["yahooSurvey"] });
@@ -7,13 +8,25 @@ const yf = new YahooFinance({ suppressNotices: ["yahooSurvey"] });
 const DAY = 864e5;
 const istDay = (d: Date) => new Date(d.getTime() + 5.5 * 3600e3).toISOString().slice(0, 10);
 
-/** Daily candles, oldest first. */
+/**
+ * Daily candles for the last `days` calendar days, oldest first, with today's live bar during market
+ * hours. Read through the local store in data/history (see historyStore.ts): only missing days are
+ * downloaded from Yahoo.
+ */
 export async function history(symbol: string, days = 420): Promise<Candle[]> {
-  const c = await yf.chart(symbol, { period1: new Date(Date.now() - days * DAY), interval: "1d" });
+  return cachedHistory(symbol, days, fetchDaily);
+}
+
+/** Daily candles from Yahoo since `from`, oldest first (what the local history store downloads). */
+export async function fetchDaily(symbol: string, from: Date): Promise<Candle[]> {
+  const c = await yf.chart(symbol, { period1: from, interval: "1d" });
   return c.quotes
     .filter((q) => q.open != null && q.high != null && q.low != null && q.close != null)
     .map((q) => ({ date: istDay(q.date), open: q.open!, high: q.high!, low: q.low!, close: q.close!, volume: q.volume ?? 0 }));
 }
+
+/** Same as `history` (kept for callers written while the store was being introduced). */
+export const storedHistory = history;
 
 const istStamp = (d: Date) => new Date(d.getTime() + 5.5 * 3600e3).toISOString().slice(0, 16).replace("T", " ");
 
@@ -23,11 +36,29 @@ const istStamp = (d: Date) => new Date(d.getTime() + 5.5 * 3600e3).toISOString()
  */
 export async function intradayBars(symbol: string, days = 5): Promise<Candle[]> {
   const c = await yf.chart(symbol, { period1: new Date(Date.now() - Math.min(days, 59) * DAY), interval: "5m" });
-  return c.quotes
+  const bars = c.quotes
     .filter((q) => q.open != null && q.high != null && q.low != null && q.close != null)
-    .map((q) => { const s = istStamp(q.date); return { date: s.slice(0, 10), time: s.slice(11), open: q.open!, high: q.high!, low: q.low!, close: q.close!, volume: q.volume ?? 0 }; })
+    .map((q): Candle & { time: string } => { const s = istStamp(q.date); return { date: s.slice(0, 10), time: s.slice(11), open: q.open!, high: q.high!, low: q.low!, close: q.close!, volume: q.volume ?? 0 }; })
     // Keep the 15:30 bar: Yahoo posts the official closing price there a few minutes after the close.
     .filter((b) => b.time >= "09:15" && b.time <= "15:30");
+  const last = bars.at(-1)?.date, at = c.meta.regularMarketTime;
+  if (last && c.meta.regularMarketVolume && at && istStamp(new Date(at)).slice(0, 10) === last) {
+    const from = bars.findIndex((b) => b.date === last);
+    return [...bars.slice(0, from), ...fillOpeningVolume(bars.slice(from), c.meta.regularMarketVolume)];
+  }
+  return bars;
+}
+
+/**
+ * Yahoo reports zero volume on about 9 in 10 opening (9:15) bars of NSE stocks, normally one of the
+ * busiest of the day, which skews VWAP and volume comparisons. The missing amount is the day's total
+ * so far minus the other bars. Left alone if the bar has volume or the gap looks wrong.
+ */
+export function fillOpeningVolume(day: Candle[], dayVolume: number): Candle[] {
+  const first = day[0];
+  if (!first || first.time !== "09:15" || first.volume || day.length < 2) return day;
+  const missing = dayVolume - day.reduce((s, b) => s + b.volume, 0);
+  return missing > 0 && missing < dayVolume * 0.6 ? [{ ...first, volume: missing }, ...day.slice(1)] : day;
 }
 
 /** Turn what the user typed ("tcs", "Tata Consultancy", "RELIANCE.NS") into a Yahoo symbol. */
@@ -58,6 +89,26 @@ export async function quotes(symbols: string[]) {
     changePct: q.regularMarketChangePercent ?? null,
     time: q.regularMarketTime ? new Date(q.regularMarketTime).toISOString() : null,
   }));
+}
+
+export interface Snapshot { symbol: string; price: number; changePct: number; volume: number; avgVolume: number; open: number; prevClose: number; dayHigh: number; dayLow: number }
+
+/** Live snapshot of many symbols at once, 200 per request (the whole NSE takes about 6 seconds). */
+export async function snapshots(symbols: string[]): Promise<Snapshot[]> {
+  const fields = ["regularMarketPrice", "regularMarketChangePercent", "regularMarketVolume", "averageDailyVolume10Day", "regularMarketOpen", "regularMarketPreviousClose", "regularMarketDayHigh", "regularMarketDayLow"];
+  const out: Snapshot[] = [];
+  for (let i = 0; i < symbols.length; i += 200) {
+    const batch = () => yf.quote(symbols.slice(i, i + 200), { fields }, { validateResult: false });
+    // Yahoo sometimes refuses a batch: wait and try twice more before giving up on those 200 stocks.
+    const r = await batch().catch(() => new Promise((ok) => setTimeout(ok, 1500)).then(batch)).catch(() => new Promise((ok) => setTimeout(ok, 4000)).then(batch))
+      .catch((e) => { console.error(`[paper-desk] market snapshot: ${Math.min(200, symbols.length - i)} stocks missing:`, e instanceof Error ? e.message.slice(0, 120) : e); return []; });
+    for (const q of (Array.isArray(r) ? r : [r]) as Record<string, number | string | undefined>[]) {
+      const n = (k: string) => (typeof q[k] === "number" ? (q[k] as number) : 0);
+      if (!n("regularMarketPrice")) continue;
+      out.push({ symbol: String(q.symbol), price: n("regularMarketPrice"), changePct: n("regularMarketChangePercent"), volume: n("regularMarketVolume"), avgVolume: n("averageDailyVolume10Day"), open: n("regularMarketOpen"), prevClose: n("regularMarketPreviousClose"), dayHigh: n("regularMarketDayHigh"), dayLow: n("regularMarketDayLow") });
+    }
+  }
+  return out;
 }
 
 const pct = (v?: number | null, d = 1) => (v == null ? null : `${(v * 100).toFixed(d)}%`);

@@ -1,3 +1,4 @@
+import { vwapBands } from "./indicators";
 import type { Candle, IntradayView } from "./types";
 
 /** Latest session's 5-minute view: VWAP, 15-minute opening range, and the previous day's levels. */
@@ -14,10 +15,12 @@ export function intradayView(bars: Candle[], interval = "5minute"): IntradayView
     vol += b.volume;
     return vol ? pv / vol : tp;
   });
+  const b = vwapBands(day);
   const opening = day.filter((b) => (b.time ?? "") < "09:30");
   const or = opening.length ? opening : day.slice(0, 3);
   return {
     date, interval, candles: day, vwap,
+    bands: { up1: b.up1, lo1: b.lo1, up2: b.up2, lo2: b.lo2 },
     orHigh: Math.max(...or.map((b) => b.high)), orLow: Math.min(...or.map((b) => b.low)),
     dayHigh: Math.max(...day.map((b) => b.high)), dayLow: Math.min(...day.map((b) => b.low)),
     last: day[day.length - 1].close,

@@ -1,3 +1,4 @@
+import { BOOK_LESSONS } from "./bookRules";
 import { factorRows } from "./stats";
 import { charges, costBasis, grossPnl, isLong, pnl, rMultiple } from "./trades";
 import type { Lesson, Trade } from "./types";
@@ -66,7 +67,7 @@ export function recordLessons(trades: Trade[], riskPct: number): Lesson[] {
 
 /** All lessons currently applied, newest review rules first. */
 export function activeLessons(stored: Lesson[], trades: Trade[], riskPct: number): Lesson[] {
-  return [...recordLessons(trades, riskPct), ...stored.filter((l) => l.active)];
+  return [...recordLessons(trades, riskPct), ...BOOK_LESSONS, ...stored.filter((l) => l.active)];
 }
 
 /** Text block for AI prompts. Empty when there's nothing learned yet. */

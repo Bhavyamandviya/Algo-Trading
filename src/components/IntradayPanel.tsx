@@ -64,7 +64,7 @@ export default function IntradayPanel() {
 
   return (
     <section className="panel">
-      <h2>Today&apos;s intraday desk <span className="meta">stocks, paper only · {d.settings.intradayAuto ? "runs by itself at 9:35 AM" : "manual"}</span></h2>
+      <h2>Today&apos;s intraday desk <span className="meta">stocks, paper only · {d.settings.intradayAuto ? "runs by itself from 9:35 AM, then every 20 min while a slot is free" : "manual"}</span></h2>
       <div className="row" style={{ marginBottom: 10 }}>
         <button className="primary" type="button" onClick={runNow} disabled={busy}>{today ? "Scan again now" : "Run intraday scan now"}</button>
         <span className={`meta ${msg.err ? "err" : ""}`}>{busy && <Spinner />}{msg.text}</span>
@@ -73,7 +73,7 @@ export default function IntradayPanel() {
       {today ? (
         <>
           <p style={{ margin: "0 0 8px" }}>{today.note}</p>
-          <p className="note" style={{ marginTop: 0 }}>Ran {today.ranAt.slice(11)} IST · {today.by} · scanned {today.scanned.length} stocks{placed.length ? ` · day P&L so far ` : ""}{placed.length ? <b className={tone(dayPl)}>{rupees(dayPl)}</b> : ""}</p>
+          <p className="note" style={{ marginTop: 0 }}>Ran {today.runs && today.runs.length > 1 ? `${today.runs.length} times, last ` : ""}{today.ranAt.slice(11)} IST · {today.by} · scanned {today.scanned.length} stocks{placed.length ? ` · day P&L so far ` : ""}{placed.length ? <b className={tone(dayPl)}>{rupees(dayPl)}</b> : ""}</p>
           {today.picks.length ? (
             <div className="tblwrap"><table>
               <thead><tr><th>Stock</th><th className="v">Entry</th><th className="v">Stop</th><th className="v">Target</th><th>Status</th><th className="v">P&amp;L</th></tr></thead>
@@ -107,11 +107,12 @@ export default function IntradayPanel() {
         <label className="row" style={{ gap: 6 }}><input type="checkbox" id="intraAuto" checked={d.settings.intradayAuto} onChange={(e) => save({ intradayAuto: e.target.checked })} /> Run by itself each trading day</label>
         <label htmlFor="intraRisk">Risk per intraday trade %</label>
         <input id="intraRisk" type="number" min={0.1} max={10} step={0.1} style={{ width: 70 }} defaultValue={d.settings.intradayRiskPct} onBlur={(e) => +e.target.value !== d.settings.intradayRiskPct && save({ intradayRiskPct: +e.target.value })} />
-        <label htmlFor="intraMax">Max per day</label>
+        <label htmlFor="intraMax">Max open at once</label>
         <input id="intraMax" type="number" min={1} max={5} step={1} style={{ width: 60 }} defaultValue={d.settings.intradayMax} onBlur={(e) => +e.target.value !== d.settings.intradayMax && save({ intradayMax: +e.target.value })} />
       </div>
       <p className="note">
-        Scans your watchlist, Sunday prep&apos;s intraday picks and 12 liquid Nifty stocks on Yahoo&apos;s free 5-minute prices (a few minutes behind the exchange).
+        Screens the whole NSE market (about 2,450 stocks) and scans the 30 strongest movers plus your watchlist, Sunday prep&apos;s intraday picks and 12 liquid Nifty stocks on Yahoo&apos;s free 5-minute prices (a few minutes behind the exchange).
+        It takes up to twice &ldquo;max open at once&rdquo; trades a day, and stops for the day once intraday losses reach 3× the per-trade risk.
         Picks use the opening range, VWAP, pivots and the previous day&apos;s levels, and are checked against your lessons.
         Orders fill only if price reaches the entry, and close at the stop, the target, or the day&apos;s last price. It picks at most one stock per sector (and none from a sector you already hold), so trades don&apos;t all move together. Intraday risk is separate from your swing-trade risk;
         one position never uses more than half your capital.

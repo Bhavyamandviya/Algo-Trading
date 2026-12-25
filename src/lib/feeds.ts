@@ -1,6 +1,7 @@
 import "server-only";
 import { addDays, todayIST } from "./dates";
 import { fundamentals } from "./market";
+import type { FeedItem, QuarterRow } from "./types";
 
 /**
  * Free public sources, no keys:
@@ -113,17 +114,35 @@ export function marketNews(): Promise<{ items: NewsItem[]; errors: string[] }> {
   });
 }
 
-/** Last 3 days of Google News headlines for one stock. */
-export function stockNews(ticker: string, name: string): Promise<NewsItem[]> {
+/** Google News headlines for one stock, the last 3 days unless told otherwise. */
+export function stockNews(ticker: string, name: string, days = 3, limit = 8): Promise<NewsItem[]> {
   const short = name.replace(/\b(Limited|Ltd\.?|Ventures|Industries|India)\b/gi, "").trim();
-  const q = encodeURIComponent(`("${short}" OR "${ticker}") (share OR stock OR shares) when:3d`);
+  const q = encodeURIComponent(`("${short}" OR "${ticker}") (share OR stock OR shares) when:${days}d`);
   const first = short.split(/\s+/)[0].toLowerCase();
-  return cached(`news-${ticker}`, 15 * 60e3, async () => {
-    const items = await rss(`https://news.google.com/rss/search?q=${q}&hl=en-IN&gl=IN&ceid=IN:en`, "Google News", 25);
+  return cached(`news-${ticker}-${days}`, 15 * 60e3, async () => {
+    const items = await rss(`https://news.google.com/rss/search?q=${q}&hl=en-IN&gl=IN&ceid=IN:en`, "Google News", 60);
     return items
       // The headline must name the company, and the company's own blog or marketing pages don't count as news.
       .filter((n) => { const t = n.title.toLowerCase(); return t.includes(first) || t.includes(ticker.toLowerCase()); })
       .filter((n) => { const s = n.source.toLowerCase(); return !s.startsWith(first) && !s.startsWith(ticker.toLowerCase()); })
-      .slice(0, 8);
+      .slice(0, limit);
   });
+}
+
+/** One dated list per stock: upcoming results and corporate actions, past results, and 30 days of news. */
+export async function stockFeed(ticker: string, name: string, quarters: QuarterRow[] = []): Promise<FeedItem[]> {
+  const [news, results, actions] = await Promise.all([
+    stockNews(ticker, name, 30, 20).catch(() => []),
+    resultsFor([ticker]).then((r) => r.events).catch(() => []),
+    corporateActions(60).catch(() => []),
+  ]);
+  const cr = (v: number | null) => (v == null ? "?" : `₹${v.toLocaleString("en-IN")} Cr`);
+  const yoy = (v: number | null) => (v == null ? "" : ` (${v >= 0 ? "+" : ""}${v.toFixed(0)}% vs a year ago)`);
+  const items: FeedItem[] = [
+    ...results.map((r) => ({ kind: "Results" as const, date: r.date, title: r.source === "BSE" ? "Results board meeting" : "Results expected (Yahoo estimate)", url: r.url, source: r.source, upcoming: true })),
+    ...actions.filter((x) => x.symbol === ticker).map((x) => ({ kind: "Corporate action" as const, date: x.exDate, title: `${x.purpose} (ex-date)`, source: "BSE", upcoming: true })),
+    ...news.map((n) => ({ kind: "News" as const, date: n.time?.slice(0, 10) ?? "", title: n.title, url: n.url, source: n.source })),
+    ...quarters.map((x) => ({ kind: "Results" as const, date: x.period, title: `Quarter ended: sales ${cr(x.revenueCr)}${yoy(x.revenueYoY)}, profit ${cr(x.profitCr)}${yoy(x.profitYoY)}`, source: "Yahoo Finance" })),
+  ];
+  return items.sort((a, b) => Number(!!b.upcoming) - Number(!!a.upcoming) || (a.upcoming ? a.date.localeCompare(b.date) : b.date.localeCompare(a.date)));
 }

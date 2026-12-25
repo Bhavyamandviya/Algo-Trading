@@ -5,9 +5,13 @@ const W = 1000, H = 340, L = 64, R = 16, T = 14, VOL = 60, B = 26;
 
 export interface Overlay { label: string; color: string; values: (number | null)[] }
 interface Level { label: string; value: number; color: string }
+/** A shaded price band (support/resistance zone). Drawn only where it falls inside the chart. */
+export interface ZoneBand { label: string; low: number; high: number; color: string }
+/** A straight line between two candle indexes (trendlines). */
+export interface SlopedLine { label: string; x1: number; y1: number; x2: number; y2: number; color: string; dashed?: boolean }
 
 /** Candlesticks with line overlays (moving averages, VWAP), volume bars and price levels. */
-export default function CandleChart({ candles, overlays = [], setup, levels: extra = [], intraday = false }: { candles: Candle[]; overlays?: Overlay[]; setup?: Setup; levels?: Level[]; intraday?: boolean }) {
+export default function CandleChart({ candles, overlays = [], setup, levels: extra = [], intraday = false, zones = [], lines = [], label = "Daily price chart" }: { candles: Candle[]; overlays?: Overlay[]; setup?: Setup; levels?: Level[]; intraday?: boolean; zones?: ZoneBand[]; lines?: SlopedLine[]; label?: string }) {
   if (candles.length < 2) return <p className="meta">No price history.</p>;
   const lv = candles.flatMap((c) => [c.high, c.low]);
   overlays.forEach((o) => o.values.forEach((v) => v != null && lv.push(v)));
@@ -35,6 +39,16 @@ export default function CandleChart({ candles, overlays = [], setup, levels: ext
     if (i === 0 || m !== candles[i - 1].date.slice(0, 7)) months.push({ i, label: new Date(c.date + "T00:00:00Z").toLocaleDateString("en-IN", { month: "short", timeZone: "UTC" }) });
   });
   const lastC = candles[candles.length - 1];
+  // Zone labels sit at the zone's top edge; skip any that would collide with the legend or another label.
+  const zoneLabels = zones.filter((z) => z.high >= mn && z.low <= mx)
+    .map((z) => ({ ...z, ty: y(Math.min(z.high, mx)) + 11 }))
+    .sort((a, b) => a.ty - b.ty)
+    .reduce<(ZoneBand & { ty: number | null })[]>((out, z) => {
+      const prev = [...out].reverse().find((o) => o.ty != null)?.ty ?? -Infinity;
+      return [...out, z.ty > T + 26 && z.ty - prev >= 13 ? z : { ...z, ty: null }];
+    }, []);
+  const legendX = overlays.reduce((xs, o) => [...xs, xs[xs.length - 1] + o.label.length * 8 + 18], [L + 4]);
+  const clipId = `clip-${label.replace(/\W/g, "")}-${candles.length}`;
   const levels: Level[] = [
     ...(setup && setup.entry > 0 ? [{ label: "Entry", value: setup.entry, color: "var(--accent)" }] : []),
     ...(setup && setup.stop > 0 ? [{ label: "Stop", value: setup.stop, color: "var(--down)" }] : []),
@@ -43,7 +57,17 @@ export default function CandleChart({ candles, overlays = [], setup, levels: ext
   ];
 
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} width="100%" style={{ minWidth: 560 }} role="img" aria-label="Daily price chart">
+    <svg viewBox={`0 0 ${W} ${H}`} width="100%" style={{ minWidth: 560 }} role="img" aria-label={label}>
+      <defs><clipPath id={clipId}><rect x={L} y={T} width={W - L - R} height={priceH} /></clipPath></defs>
+      <g clipPath={`url(#${clipId})`}>
+        {zoneLabels.map((z) => (
+          <g key={`${z.label}${z.low}`}>
+            <rect x={L} width={W - L - R} y={y(Math.min(z.high, mx))} height={Math.max(2, y(Math.max(z.low, mn)) - y(Math.min(z.high, mx)))} fill={z.color} opacity={0.12} />
+            {z.ty != null && <text x={L + 4} y={z.ty} style={{ fill: z.color, fontSize: 11 }}>{z.label}</text>}
+          </g>
+        ))}
+        {lines.map((l) => <line key={`${l.label}${l.x1}`} x1={x(l.x1)} y1={y(l.y1)} x2={x(l.x2)} y2={y(l.y2)} stroke={l.color} strokeWidth={1.6} strokeDasharray={l.dashed ? "6 4" : undefined} />)}
+      </g>
       {ticks.map((v, i) => (
         <g key={i}>
           <line x1={L} x2={W - R} y1={y(v)} y2={y(v)} stroke="var(--line)" />
@@ -59,7 +83,7 @@ export default function CandleChart({ candles, overlays = [], setup, levels: ext
         const top = y(Math.max(c.open, c.close)), bot = y(Math.min(c.open, c.close));
         const vh = (c.volume / vmax) * VOL;
         return (
-          <g key={c.date}>
+          <g key={`${c.date}${c.time ?? ""}`}>
             <rect x={x(i) - bw / 2} y={vy0 - vh} width={bw} height={vh} fill={col} opacity={0.25} />
             <line x1={x(i)} x2={x(i)} y1={y(c.high)} y2={y(c.low)} stroke={col} />
             <rect x={x(i) - bw / 2} y={top} width={bw} height={Math.max(1, bot - top)} fill={col} />
@@ -73,8 +97,8 @@ export default function CandleChart({ candles, overlays = [], setup, levels: ext
           <text x={W - R - 4} y={y(l.value) - 4} textAnchor="end" style={{ fill: l.color }}>{l.label} {fmt(l.value, 1)}</text>
         </g>
       ))}
-      {overlays.map((o, i) => <text key={o.label} x={L + 4 + i * 64} y={T + 12} style={{ fill: o.color }}>{o.label}</text>)}
-      <text x={L + 4 + overlays.length * 64} y={T + 12}>Last {fmt(lastC.close)} · {lastC.date}{lastC.time ? ` ${lastC.time}` : ""}</text>
+      {overlays.map((o, i) => <text key={o.label} x={legendX[i]} y={T + 12} style={{ fill: o.color }}>{o.label}</text>)}
+      <text x={legendX[overlays.length]} y={T + 12}>Last {fmt(lastC.close)} · {lastC.date}{lastC.time ? ` ${lastC.time}` : ""}</text>
     </svg>
   );
 }

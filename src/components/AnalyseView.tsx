@@ -3,13 +3,15 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import CandleChart from "@/components/CandleChart";
+import { Feed, FnoPanel, Quarters, SetupTable } from "@/components/DeepData";
 import { MetricTable, Pill, Points, Score, Spinner, api } from "@/components/ui";
-import { dayInfo, niceDate } from "@/lib/dates";
+import { dayInfo, marketOpen, niceDate, todayIST } from "@/lib/dates";
 import { fmt, httpsOnly, rupees, tone } from "@/lib/format";
 import { breakEvenMove, tradeCharges } from "@/lib/charges";
 import { side, suggestQty } from "@/lib/trades";
 import { useClient } from "@/lib/useClient";
-import { HORIZONS, HORIZON_KEYS, type Analysis, type Horizon, type LiveQuote, type Settings, type Trade } from "@/lib/types";
+import type { PatternHit } from "@/lib/patterns";
+import { HORIZONS, HORIZON_KEYS, type Analysis, type Horizon, type LiveQuote, type Scenario, type Settings, type Trade } from "@/lib/types";
 
 function Routine() {
   const kind = useClient(() => dayInfo().kind);
@@ -19,6 +21,77 @@ function Routine() {
   if (kind === "prep")
     return <div className="routine"><b>Sunday routine</b><ol><li>Update your <Link href="/prep">watchlist</Link></li><li>Press Prepare next week</li><li>Analyse the top-ranked stocks in each holding period</li></ol></div>;
   return <div className="routine"><b>Daily routine, Mon–Fri</b><ol><li>Analyse 1–3 ideas from your prep list</li><li>Add the ones you&apos;d take as paper trades</li><li>After 3:30 PM, <Link href="/positions">update positions</Link></li></ol></div>;
+}
+
+/** How a pattern did before in this stock, against the "any day" baseline. */
+function pastRecord(h: PatternHit) {
+  const p = h.history;
+  if (!p) return { text: h.bias === "Neutral" ? "Neutral pattern: no direction to test" : "", verdict: "" };
+  if (!p.n) return { text: "Never seen before in the stored history", verdict: "" };
+  const way = h.bias === "Bullish" ? "higher" : "lower";
+  const text = `${p.n} times before: ${way} ${p.days} session${p.days === 1 ? "" : "s"} later in ${p.winRate}% (avg ${p.avgMovePct >= 0 ? "+" : ""}${fmt(p.avgMovePct)}%), vs ${p.baseRate}% on any day`;
+  const edge = p.winRate - p.baseRate;
+  const verdict = p.n < 10 ? "Too few to judge" : edge >= 10 ? "Better than chance" : edge <= -10 ? "Worse than chance" : "No real edge";
+  return { text, verdict };
+}
+
+function ChartReading({ r, forming }: { r: NonNullable<Analysis["chartRead"]>; forming?: string }) {
+  return (
+    <section className="panel">
+      <h2>Chart reading <span className="meta">found by rules in code from ~5 years of daily bars, not by the AI</span></h2>
+      <p style={{ margin: "0 0 6px" }}><b>Structure:</b> {r.structure}</p>
+      {r.stage && <p style={{ margin: "0 0 10px" }}><b>Weinstein stage (weekly):</b> {r.stage}</p>}
+      {r.hits.length ? (
+        <div className="tblwrap"><table>
+          <thead><tr><th>Pattern</th><th>What it means</th><th>This stock&apos;s past record</th></tr></thead>
+          <tbody>
+            {r.hits.map((h, i) => {
+              const rec = pastRecord(h);
+              return (
+                <tr key={i}>
+                  <td style={{ whiteSpace: "nowrap" }}>{h.name}<div className="note">{h.kind} · {niceDate(h.date)}</div><Pill>{h.bias}</Pill>{h.status && <div className="note">{h.status}</div>}</td>
+                  <td>{h.detail}</td>
+                  <td>{rec.text}{rec.verdict && <div style={{ marginTop: 4 }}><Pill>{rec.verdict}</Pill></div>}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table></div>
+      ) : <p className="meta">No candlestick, breakout or chart pattern in the last few sessions.</p>}
+      {forming && <p className="note" style={{ marginTop: 8 }}>Today&apos;s candle ({niceDate(forming)}) is still forming until the 3:30 PM close, so patterns dated today, and the confirmed/failed status of yesterday&apos;s, can still change.</p>}
+      {r.zones.length > 0 && (
+        <p className="note" style={{ marginTop: 8 }}>
+          Zones (clusters of swing highs and lows over the last year): {r.zones.map((z) => `${z.kind.toLowerCase()} ${fmt(z.low)}–${fmt(z.high)} (${z.touches} turns)`).join(" · ")}
+        </p>
+      )}
+      <p className="note">
+        &quot;Past record&quot; counts every earlier time the same pattern appeared in this stock and checks where price was a set number of sessions later.
+        Compare it with the &quot;any day&quot; figure: if they are close, the pattern added nothing. Under 10 cases proves very little.
+      </p>
+    </section>
+  );
+}
+
+function Scenarios({ a, onUse }: { a: Analysis; onUse: (x: Scenario) => void }) {
+  if (!a.scenarios?.length && !a.uncertainty?.length) return null;
+  return (
+    <section className="panel">
+      <h2>Scenarios, not a buy/sell call {a.confidence && <span className="meta">· confidence: {a.confidence}</span>}</h2>
+      <div className="grid2">
+        {a.scenarios?.map((x, i) => (
+          <div key={i} style={{ border: "1px solid var(--line)", borderRadius: 8, padding: 12 }}>
+            <p className="sub"><Pill>{x.bias}</Pill> {x.name}</p>
+            <p style={{ margin: "4px 0" }}><b>If:</b> {x.trigger}</p>
+            <p className="meta" style={{ margin: "4px 0" }}>Entry ₹{fmt(x.entry)} · stop ₹{fmt(x.stop)} · target ₹{fmt(x.target)} · reward:risk <b>{fmt(x.rr, 1)}</b>{x.rr < 2 ? " (under 2: weak)" : ""}</p>
+            {x.invalidation && <p style={{ margin: "4px 0" }}><b>Wrong if:</b> {x.invalidation}</p>}
+            {x.odds && <p className="meta" style={{ margin: "4px 0" }}>Odds vs the other path: {x.odds}</p>}
+            <button type="button" className="mini" onClick={() => onUse(x)}>Use these levels</button>
+          </div>
+        ))}
+      </div>
+      {!!a.uncertainty?.length && (<><p className="sub" style={{ marginTop: 12 }}>What could make this wrong</p><Points items={a.uncertainty} /></>)}
+    </section>
+  );
 }
 
 function LivePanel({ q }: { q: LiveQuote }) {
@@ -72,6 +145,7 @@ export default function AnalyseView() {
   const [form, setForm] = useState({ entry: "", stop: "", target: "", qty: "", thesis: "" });
   const [addMsg, setAddMsg] = useState("");
   const autoRan = useRef(false);
+  const [show, setShow] = useState({ zones: true, lines: true, bb: false, st: false, ema200: false });
 
   useEffect(() => { api<Settings>("/api/settings").then(setSettings).catch(() => {}); }, []);
 
@@ -134,8 +208,10 @@ export default function AnalyseView() {
           <h2>How it works</h2>
           <ol className="pts">
             <li>Type an NSE symbol or company name and pick how long you&apos;d hold.</li>
-            <li>Real daily prices from Yahoo Finance give the chart, moving averages, RSI, MACD, money flow index and pivots. With Groww connected you also get the live price, order book, VWAP and a 5-minute chart.</li>
-            <li>The AI (Claude with web search, or a free model fed with BSE results and Google News headlines) adds fundamentals, money flow, news, peers and upcoming results, then suggests a paper-trade setup.</li>
+            <li>Real daily prices from Yahoo Finance (kept in a local store, about 5 years per stock) give the daily and weekly charts, moving averages, RSI, MACD, ADX, Supertrend, Bollinger Bands, Stochastic and pivots.</li>
+            <li>Rules in code read the chart: support/resistance zones, trendlines, candlestick and chart patterns, trend structure and stage, and how each pattern worked out before in the same stock.</li>
+            <li>For intraday, a 5-minute chart with VWAP and its bands (Groww when connected, otherwise Yahoo).</li>
+            <li>The AI (Claude with web search, or a free model fed with BSE results and Google News headlines) adds fundamentals, money flow, news, peers and upcoming results, then lays out a bullish and a bearish scenario with levels, reward:risk and what could make it wrong. It does not give a plain buy/sell call.</li>
             <li>Adjust the levels, write why you&apos;re taking it, and place a paper order. It becomes a trade only when real prices reach your entry.</li>
           </ol>
         </section>
@@ -161,12 +237,18 @@ export default function AnalyseView() {
 
           {a.intraday && (
             <section className="panel">
-              <h2>5-minute chart, {niceDate(a.intraday.date)} <span className="meta">Groww</span></h2>
+              <h2>5-minute chart, {niceDate(a.intraday.date)} <span className="meta">{a.intraday.source ?? "Groww"}</span></h2>
               <div className="chartbox">
                 <CandleChart
                   intraday
                   candles={a.intraday.candles}
-                  overlays={[{ label: "VWAP", color: "var(--warn)", values: a.intraday.vwap }]}
+                  overlays={[
+                    { label: "VWAP", color: "var(--warn)", values: a.intraday.vwap },
+                    ...(a.intraday.bands ? [
+                      { label: "+1σ", color: "var(--muted)", values: a.intraday.bands.up1 }, { label: "−1σ", color: "var(--muted)", values: a.intraday.bands.lo1 },
+                      { label: "+2σ", color: "var(--accent)", values: a.intraday.bands.up2 }, { label: "−2σ", color: "var(--accent)", values: a.intraday.bands.lo2 },
+                    ] : []),
+                  ]}
                   setup={a.horizon === "intraday" ? { entry: e, stop: s, target: t, rationale: "" } : undefined}
                   levels={[
                     { label: "OR high", value: a.intraday.orHigh, color: "var(--muted)" },
@@ -176,21 +258,59 @@ export default function AnalyseView() {
               </div>
               <p className="note">
                 Opening range (first 15 min) {fmt(a.intraday.orLow)} – {fmt(a.intraday.orHigh)} · VWAP {fmt(a.intraday.vwap[a.intraday.vwap.length - 1])}
+                {a.intraday.bands && ` (bands: price beyond ±2σ is stretched for the day; ±1σ is the usual range)`}
                 {a.intraday.prevDay && ` · Previous day high ${fmt(a.intraday.prevDay.high)}, low ${fmt(a.intraday.prevDay.low)}, close ${fmt(a.intraday.prevDay.close)}`}
               </p>
             </section>
           )}
 
           <section className="panel">
-            <h2>Daily chart, last 6 months <span className="meta">Yahoo Finance</span></h2>
+            <h2>Daily chart, last 6 months <span className="meta">Yahoo Finance, stored locally</span></h2>
+            {a.chartRead && (
+              <div className="row" style={{ gap: 14, marginBottom: 6, flexWrap: "wrap" }}>
+                {([["zones", "Support/resistance zones"], ["lines", "Trendlines"], ["bb", "Bollinger Bands"], ["st", "Supertrend"], ["ema200", "200 EMA"]] as const).map(([k, l]) => (
+                  <label key={k} className="meta" style={{ display: "inline-flex", gap: 4, alignItems: "center" }}>
+                    <input type="checkbox" checked={show[k]} onChange={() => setShow({ ...show, [k]: !show[k] })} />{l}
+                  </label>
+                ))}
+              </div>
+            )}
             <div className="chartbox">
               <CandleChart
                 candles={a.candles}
-                overlays={[{ label: "20 DMA", color: "var(--warn)", values: a.overlays.sma20 }, { label: "50 DMA", color: "var(--accent)", values: a.overlays.sma50 }]}
+                overlays={[
+                  { label: "20 DMA", color: "var(--warn)", values: a.overlays.sma20 },
+                  { label: "50 DMA", color: "var(--accent)", values: a.overlays.sma50 },
+                  ...(show.ema200 && a.overlays.ema200 ? [{ label: "200 EMA", color: "var(--ink)", values: a.overlays.ema200 }] : []),
+                  ...(show.bb && a.overlays.bbUpper && a.overlays.bbLower ? [{ label: "BB upper", color: "var(--muted)", values: a.overlays.bbUpper }, { label: "BB lower", color: "var(--muted)", values: a.overlays.bbLower }] : []),
+                  ...(show.st && a.overlays.supertrend ? [{ label: "Supertrend", color: "#8b5cf6", values: a.overlays.supertrend }] : []),
+                ]}
                 setup={{ entry: e, stop: s, target: t, rationale: "" }}
+                zones={show.zones ? (a.chartRead?.zones ?? []).map((z) => ({ label: `${z.kind} ${fmt(z.low, 0)}–${fmt(z.high, 0)}`, low: z.low, high: z.high, color: z.kind === "Support" ? "var(--up)" : "var(--down)" })) : []}
+                lines={show.lines ? (a.chartRead?.lines ?? []).map((l) => ({ ...l, label: l.label, color: l.kind === "Support" ? "var(--up)" : "var(--down)", dashed: l.broken })) : []}
               />
             </div>
+            {show.lines && !!a.chartRead?.lines.length && <p className="note">Trendlines join swing lows (rising support) or swing highs (falling resistance); dashed means price has closed through it.</p>}
           </section>
+
+          {a.weekly && a.weekly.candles.length > 10 && (
+            <section className="panel">
+              <h2>Weekly chart, last 2 years <span className="meta">the bigger trend: check it before the daily chart</span></h2>
+              <div className="chartbox">
+                <CandleChart
+                  label="Weekly price chart"
+                  candles={a.weekly.candles}
+                  overlays={[{ label: "10-week avg", color: "var(--warn)", values: a.weekly.sma10 }, { label: "30-week avg", color: "var(--accent)", values: a.weekly.sma30 }]}
+                />
+              </div>
+            </section>
+          )}
+
+          {a.chartRead && <ChartReading r={a.chartRead} forming={marketOpen() && a.candles.at(-1)?.date === todayIST() ? todayIST() : undefined} />}
+
+          {!!a.setups?.length && <SetupTable rows={a.setups} />}
+
+          <Scenarios a={a} onUse={(x) => setForm({ ...form, entry: String(x.entry), stop: String(x.stop), target: String(x.target), thesis: `${x.name}: ${x.trigger}${x.invalidation ? ` Wrong if: ${x.invalidation}` : ""}` })} />
 
           <section className="panel">
             <h2>Paper trade setup</h2>
@@ -249,6 +369,8 @@ export default function AnalyseView() {
             <div className="panel"><h2>Technicals <span className="meta">from daily prices</span></h2><MetricTable rows={a.technicals} /></div>
             <div className="panel"><h2>Fundamentals</h2><MetricTable rows={a.fundamentals} /></div>
           </section>
+          <Quarters a={a} />
+          {a.fno && <FnoPanel f={a.fno} />}
           <section className="grid2">
             <div className="panel"><h2>Money flow &amp; ownership</h2><MetricTable rows={a.moneyFlow} /></div>
             <div className="panel">
@@ -282,6 +404,7 @@ export default function AnalyseView() {
               ) : <p className="meta">No peers returned.</p>}
             </div>
           </section>
+          {!!a.feed?.length && <Feed items={a.feed} />}
           {a.sources.length > 0 && (
             <section className="panel">
               <h2>Sources {a.researchBy && <span className="meta">research by {a.researchBy}</span>}</h2>

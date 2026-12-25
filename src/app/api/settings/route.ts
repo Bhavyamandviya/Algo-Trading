@@ -13,10 +13,12 @@ export async function PUT(req: Request) {
   if (b.capital != null && !(b.capital >= 1000)) return fail("Capital must be at least ₹1,000.");
   if (b.riskPct != null && !(b.riskPct >= 0.1 && b.riskPct <= 100)) return fail("Risk per trade must be between 0.1% and 100%.");
   if (b.intradayRiskPct != null && !(b.intradayRiskPct >= 0.1 && b.intradayRiskPct <= 10)) return fail("Intraday risk per trade must be between 0.1% and 10%.");
-  if (b.intradayMax != null && !(Number.isInteger(b.intradayMax) && b.intradayMax >= 1 && b.intradayMax <= 5)) return fail("Intraday trades per day must be 1 to 5.");
+  if (b.intradayMax != null && !(Number.isInteger(b.intradayMax) && b.intradayMax >= 1 && b.intradayMax <= 5)) return fail("Intraday trades open at once must be 1 to 5.");
   if (b.taxSlabPct != null && !(b.taxSlabPct >= 0 && b.taxSlabPct <= 45)) return fail("Tax slab must be between 0% and 45%.");
   const s = await mutate((db) => {
     if (b.taxSlabPct != null) db.settings.taxSlabPct = b.taxSlabPct;
+    if (typeof b.researchAuto === "boolean") db.settings.researchAuto = b.researchAuto;
+    if (typeof b.alertEmail === "boolean") db.settings.alertEmail = b.alertEmail;
     if (typeof b.intradayAuto === "boolean") db.settings.intradayAuto = b.intradayAuto;
     if (b.intradayRiskPct != null) db.settings.intradayRiskPct = b.intradayRiskPct;
     if (b.intradayMax != null) db.settings.intradayMax = b.intradayMax;
