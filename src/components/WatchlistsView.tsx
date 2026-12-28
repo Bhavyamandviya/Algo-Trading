@@ -127,7 +127,7 @@ function Alerts({ ticker, setTicker }: { ticker: string; setTicker: (t: string) 
       {(msg.text || busy) && <p className={msg.err ? "err" : "meta"} role="status">{busy ? <><Spinner />Checking…</> : msg.text}</p>}
       {waiting.length ? (
         <div className="tblwrap" style={{ marginTop: 10 }}><table><tbody>{waiting.map((a) => (
-          <tr key={a.id} style={{ opacity: a.active ? 1 : 0.55 }}><td><b>{a.ticker}</b></td><td>{describe(a)}{a.note && <div className="note">{a.note}</div>}</td><td className="meta">{a.active ? "Watching" : "Paused"} since {niceDate(a.createdAt.slice(0, 10))}</td>{buttons(a)}</tr>
+          <tr key={a.id} style={{ opacity: a.active ? 1 : "var(--fade, 0.55)" }}><td><b>{a.ticker}</b></td><td>{describe(a)}{a.note && <div className="note">{a.note}</div>}</td><td className="meta">{a.active ? "Watching" : "Paused"} since {niceDate(a.createdAt.slice(0, 10))}</td>{buttons(a)}</tr>
         ))}</tbody></table></div>
       ) : d && <p className="empty">No alerts are waiting. Set one above, or press Set alert next to a stock.</p>}
       <div className="row" style={{ marginTop: 10 }}>

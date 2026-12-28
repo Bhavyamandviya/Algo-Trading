@@ -81,7 +81,7 @@ export default function IntradayPanel() {
                 const t = p.tradeId ? byId.get(p.tradeId) : undefined;
                 const s = status(t);
                 return (
-                  <tr key={i} style={{ opacity: p.skipped ? 0.55 : 1 }}>
+                  <tr key={i} style={{ opacity: p.skipped ? "var(--fade, 0.55)" : 1 }}>
                     <td><b>{p.ticker}</b> <Pill>{p.side}</Pill>{t && <span className="meta"> {t.qty} sh</span>}<div className="note">{p.skipped ? `Skipped: ${p.skipped}` : p.rationale}</div></td>
                     <td className="v">{fmt(p.entry)}</td><td className="v">{fmt(p.stop)}</td><td className="v">{fmt(p.target)}</td>
                     <td>{p.skipped ? "—" : s.label}</td>

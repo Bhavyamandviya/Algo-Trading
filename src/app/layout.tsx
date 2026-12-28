@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { IBM_Plex_Mono, IBM_Plex_Sans, Space_Grotesk } from "next/font/google";
 import Header from "@/components/Header";
+import { THEME_SCRIPT } from "@/lib/themeScript";
 import "./globals.css";
 
 const display = Space_Grotesk({ variable: "--font-display", subsets: ["latin"], weight: ["500", "700"] });
@@ -14,7 +15,11 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
-    <html lang="en" className={`${display.variable} ${bodyFont.variable} ${mono.variable}`}>
+    // The script below may change data-theme before React hydrates, so the mismatch on <html> is expected.
+    <html lang="en" data-theme="light" suppressHydrationWarning className={`${display.variable} ${bodyFont.variable} ${mono.variable}`}>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />
+      </head>
       <body>
         <Header />
         <div className="wrap">

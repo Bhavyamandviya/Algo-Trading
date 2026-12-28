@@ -4,6 +4,7 @@ import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 import { dayInfo } from "@/lib/dates";
 import { fmt, tone } from "@/lib/format";
+import { setTheme, useTheme } from "@/lib/theme";
 import { useClient } from "@/lib/useClient";
 
 const TABS = [
@@ -18,6 +19,19 @@ const TABS = [
 ];
 
 interface Idx { symbol: string; name: string; price: number | null; changePct: number | null }
+
+/** Both icons are always rendered and CSS shows the right one, so the icon is correct before hydration too. */
+function ThemeToggle() {
+  const dark = useTheme() === "dark";
+  return (
+    <button type="button" className="theme" role="switch" aria-checked={dark} aria-label="Dark mode" title="Dark mode" onClick={() => setTheme(dark ? "light" : "dark")}>
+      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path className="moon" d="M20 14.5A8.5 8.5 0 0 1 9.5 4 8.5 8.5 0 1 0 20 14.5Z" />
+        <path className="sun" d="M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8ZM12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" />
+      </svg>
+    </button>
+  );
+}
 
 export default function Header() {
   const path = usePathname();
@@ -56,6 +70,7 @@ export default function Header() {
           </Link>
         )}
         {unseen > 0 && <Link href="/watchlists" className="pill p-caution" style={{ textDecoration: "none" }}>{unseen} new alert{unseen === 1 ? "" : "s"}</Link>}
+        <ThemeToggle />
         <div className="indices" aria-label="Market indices">
           {idx.map((i) => (
             <span key={i.symbol}>

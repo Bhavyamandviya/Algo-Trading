@@ -31,7 +31,7 @@ export default function LessonsPanel({ refreshKey = 0 }: { refreshKey?: number }
       {rows.length ? (
         <div className="tblwrap"><table><tbody>
           {rows.map((l) => (
-            <tr key={l.id} style={{ opacity: l.active ? 1 : 0.5 }}>
+            <tr key={l.id} style={{ opacity: l.active ? 1 : "var(--fade, 0.5)" }}>
               <td>{l.text}<div className="note">{SOURCE[l.source]}{l.week ? `, week of ${niceDate(l.week)}` : ""}{l.createdOn && l.source === "you" ? `, added ${niceDate(l.createdOn)}` : ""}</div></td>
               <td style={{ whiteSpace: "nowrap", width: "1%" }}>
                 {l.source === "record" ? <span className="meta">Updates itself</span> : l.source === "book" ? <span className="meta">Built in</span> : (

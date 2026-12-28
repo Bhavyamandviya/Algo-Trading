@@ -283,7 +283,7 @@ export default function AnalyseView() {
                   { label: "50 DMA", color: "var(--accent)", values: a.overlays.sma50 },
                   ...(show.ema200 && a.overlays.ema200 ? [{ label: "200 EMA", color: "var(--ink)", values: a.overlays.ema200 }] : []),
                   ...(show.bb && a.overlays.bbUpper && a.overlays.bbLower ? [{ label: "BB upper", color: "var(--muted)", values: a.overlays.bbUpper }, { label: "BB lower", color: "var(--muted)", values: a.overlays.bbLower }] : []),
-                  ...(show.st && a.overlays.supertrend ? [{ label: "Supertrend", color: "#8b5cf6", values: a.overlays.supertrend }] : []),
+                  ...(show.st && a.overlays.supertrend ? [{ label: "Supertrend", color: "var(--violet)", values: a.overlays.supertrend }] : []),
                 ]}
                 setup={{ entry: e, stop: s, target: t, rationale: "" }}
                 zones={show.zones ? (a.chartRead?.zones ?? []).map((z) => ({ label: `${z.kind} ${fmt(z.low, 0)}–${fmt(z.high, 0)}`, low: z.low, high: z.high, color: z.kind === "Support" ? "var(--up)" : "var(--down)" })) : []}
