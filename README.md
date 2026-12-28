@@ -75,7 +75,7 @@ On Vercel nothing runs between visits, so `vercel.json` sets two [Vercel Schedul
 
 | Schedule | When (India time, Mon to Fri) | What it does |
 |---|---|---|
-| `market-check` | Every 15 minutes, 9:00 AM to 4:45 PM | Alerts, the intraday desk when a scan is due, fills, stops and targets |
+| `market-check` | Every 15 minutes, 9:01 AM to 4:46 PM | Alerts, the intraday desk when a scan is due, fills, stops and targets |
 | `evening-research` | 6:30 PM, again at 8:30 PM if the first didn't finish | Final prices, setup alerts, the research agent |
 
 On the free plan each run can start up to 15 minutes late. Stops and targets are still checked on every 5-minute bar, so results stay right; they just show up later.

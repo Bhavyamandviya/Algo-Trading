@@ -3,7 +3,7 @@
   "regions": ["bom1"],
   "schedules": {
     "market-check": {
-      "schedule": "*/15 9-16 * * 1-5",
+      "schedule": "1-59/15 9-16 * * 1-5",
       "timezone": "Asia/Kolkata",
       "path": "/api/cron/market"
     },

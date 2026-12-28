@@ -1,6 +1,7 @@
 import { createHash, timingSafeEqual } from "crypto";
 import { fail, ok } from "@/lib/http";
-import { eveningCheck, marketCheck } from "@/lib/jobs";
+import { istNow } from "@/lib/dates";
+import { eveningCheck, marketCheck, waitForOpen } from "@/lib/jobs";
 import { storageKind } from "@/lib/store";
 
 export const maxDuration = 300;
@@ -15,6 +16,8 @@ export async function POST(req: Request, { params }: { params: Promise<{ job: st
   if (job !== "market" && job !== "evening") return fail("Unknown job.", 404);
   if (process.env.VERCEL && storageKind() !== "redis") return fail("Connect the Upstash Redis database first: without it nothing can be saved.", 503);
   const started = Date.now();
+  const wait = job === "market" ? waitForOpen(istNow()) : 0;
+  if (wait) await new Promise((r) => setTimeout(r, wait));
   const log = job === "market" ? await marketCheck() : await eveningCheck();
   for (const line of log) console.log(`[paper-desk] ${line}`);
   return ok({ job, seconds: Math.round((Date.now() - started) / 1000), log });

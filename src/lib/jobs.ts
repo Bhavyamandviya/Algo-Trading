@@ -16,6 +16,17 @@ import { updatePositions } from "./updatePositions";
 /** Today, and minutes since midnight, in India. */
 const clock = () => { const d = istNow(); return { day: d.toISOString().slice(0, 10), mins: d.getUTCHours() * 60 + d.getUTCMinutes() }; };
 
+/**
+ * Runs start up to 15 minutes late (14 min 48 s on 28 Dec 2026), so the 9:01 run lands around the open.
+ * If it arrives between 9:14:00 and 9:16:30, wait until 9:16:30, when the first prices are in.
+ */
+export function waitForOpen(now: Date): number {
+  if (!isTradingDay(now.toISOString().slice(0, 10))) return 0;
+  const s = now.getUTCHours() * 3600 + now.getUTCMinutes() * 60 + now.getUTCSeconds();
+  const from = (9 * 60 + 14) * 60, to = (9 * 60 + 16) * 60 + 30;
+  return s >= from && s < to ? (to - s) * 1000 : 0;
+}
+
 /** Alerts, the intraday desk when it is due, then fills, stops and targets. Does nothing outside market hours. */
 export async function marketCheck(): Promise<string[]> {
   const { day, mins } = clock();
