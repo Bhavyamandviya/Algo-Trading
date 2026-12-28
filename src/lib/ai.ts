@@ -24,8 +24,19 @@ export const canSearchWeb = () => provider() === "claude";
 export async function research<S extends z.ZodType>(schema: S, prompt: string, opts: { maxSearches?: number } = {}): Promise<{ data: z.infer<S>; sources: Source[]; by: string }> {
   const p = provider();
   if (p !== "claude") {
-    const r = await compatResearch(p, schema, prompt);
-    return { data: r.data, sources: [], by: `${COMPAT[p].name} · ${r.model} · no web search` };
+    // Free tiers are often busy, so if the first provider fails, try the others that have a key.
+    const order = [p, ...COMPAT_IDS.filter((id) => id !== p && process.env[COMPAT[id].keyEnv])];
+    let first: unknown;
+    for (const id of order) {
+      try {
+        const r = await compatResearch(id, schema, prompt);
+        return { data: r.data, sources: [], by: `${COMPAT[id].name} · ${r.model} · no web search` };
+      } catch (e) {
+        first ??= e;
+        console.warn(`[paper-desk] ${COMPAT[id].name} failed:`, e instanceof Error ? e.message : e);
+      }
+    }
+    throw first;
   }
   const r = await claudeResearch(schema, prompt, opts);
   return { ...r, by: `Claude · ${process.env.CLAUDE_MODEL || "claude-opus-5-5"} · web search` };

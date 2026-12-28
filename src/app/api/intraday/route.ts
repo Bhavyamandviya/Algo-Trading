@@ -1,7 +1,7 @@
 import { todayIST } from "@/lib/dates";
 import { errMessage, fail, ok } from "@/lib/http";
 import { runIntradayDesk } from "@/lib/intradayDesk";
-import { read } from "@/lib/store";
+import { read, withLock } from "@/lib/store";
 
 export const maxDuration = 300;
 
@@ -16,7 +16,8 @@ export async function GET() {
 /** Run today's scan now (again, if it already ran) and place the paper orders. */
 export async function POST() {
   try {
-    return ok(await runIntradayDesk(true));
+    const r = await withLock("desk", 290, () => runIntradayDesk(true));
+    return r ? ok(r) : fail("An automatic scan is running right now. Try again in a minute.", 409);
   } catch (e) {
     return fail(errMessage(e), 400);
   }

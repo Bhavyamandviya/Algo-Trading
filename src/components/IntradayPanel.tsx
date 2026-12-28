@@ -64,7 +64,7 @@ export default function IntradayPanel() {
 
   return (
     <section className="panel">
-      <h2>Today&apos;s intraday desk <span className="meta">stocks, paper only · {d.settings.intradayAuto ? "runs by itself from 9:35 AM, then every 20 min while a slot is free" : "manual"}</span></h2>
+      <h2>Today&apos;s intraday desk <span className="meta">stocks, paper only · {d.settings.intradayAuto ? "runs by itself from 9:15 AM, then every 20 min while a slot is free" : "manual"}</span></h2>
       <div className="row" style={{ marginBottom: 10 }}>
         <button className="primary" type="button" onClick={runNow} disabled={busy}>{today ? "Scan again now" : "Run intraday scan now"}</button>
         <span className={`meta ${msg.err ? "err" : ""}`}>{busy && <Spinner />}{msg.text}</span>
@@ -92,7 +92,7 @@ export default function IntradayPanel() {
             </table></div>
           ) : <p className="empty">No setups today. Sitting out is a valid trade.</p>}
         </>
-      ) : <p className="empty">Today&apos;s scan hasn&apos;t run yet. {d.settings.intradayAuto ? "It runs by itself after 9:35 AM on trading days while the app is open, or press the button." : "Press the button during market hours."}</p>}
+      ) : <p className="empty">Today&apos;s scan hasn&apos;t run yet. {d.settings.intradayAuto ? "It runs by itself from 9:15 AM on trading days while the app or its Vercel schedule is running, or press the button." : "Press the button during market hours."}</p>}
 
       {history.length > 0 && (
         <>

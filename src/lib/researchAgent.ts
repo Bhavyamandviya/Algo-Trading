@@ -7,15 +7,15 @@ import { bookRulesPrompt } from "./bookRules";
 import { addDays, todayIST } from "./dates";
 import { deepFundamentals } from "./deepFundamentals";
 import { resultsFor, stockNews } from "./feeds";
-import { readStored } from "./historyStore";
+import { lastFinalSession, readStored } from "./historyStore";
 import { warmUniverse } from "./historyUniverse";
 import { atr as atrSeries, snapshot, techRows, techScore } from "./indicators";
 import { activeLessons, lessonsPrompt } from "./lessons";
-import { fundamentals, snapshots } from "./market";
+import { fundamentals, history, snapshots } from "./market";
 import { deliveryFor, fnoFor, fnoPrompt, industries } from "./nse";
 import { newOrder } from "./orders";
 import { detectPatterns, patternsPrompt } from "./patterns";
-import { kvGet, kvSet, mutate, read } from "./store";
+import { kvGet, kvSet, mutate, read, storageKind } from "./store";
 import { SWING, swingSignals, type SwingId } from "./swing";
 import { istStamp } from "./trades";
 import type { BacktestStats, Candle, MetricRow, ResearchPick, ResearchRun, Trade } from "./types";
@@ -36,11 +36,22 @@ const g = globalThis as unknown as { __pdResearch?: Promise<ResearchRun> | null;
 export async function savedRuns(): Promise<ResearchRun[]> {
   try { return JSON.parse((await kvGet(KEY)) ?? "[]"); } catch { return []; }
 }
-export const researchStatus = () => ({ running: !!g.__pdResearch, step: g.__pdResearchStep ?? "", error: g.__pdResearchError });
+interface Status { running: boolean; step: string; error?: string }
+/** Progress goes to the shared database when there is one, because on Vercel another server may answer the page. */
+const share = (s: Status) => (storageKind() === "redis" ? kvSet("research-status", JSON.stringify({ ...s, at: Date.now() })).catch(() => {}) : Promise.resolve());
+export async function researchStatus(): Promise<Status> {
+  const own = { running: !!g.__pdResearch, step: g.__pdResearchStep ?? "", error: g.__pdResearchError };
+  if (own.running || storageKind() !== "redis") return own;
+  try {
+    const s = JSON.parse((await kvGet("research-status")) ?? "null") as (Status & { at: number }) | null;
+    // Vercel stops a run after 5 minutes; don't show it as running for ever.
+    return s ? { running: s.running && Date.now() - s.at < 300e3, step: s.step, error: s.error } : own;
+  } catch { return own; }
+}
 
 /** One run at a time; background and page share it. */
 export function runResearch(): Promise<ResearchRun> {
-  g.__pdResearch ??= run().catch((e) => { g.__pdResearchError = e instanceof Error ? e.message : String(e); throw e; }).finally(() => { g.__pdResearch = null; });
+  g.__pdResearch ??= run().catch((e) => { g.__pdResearchError = e instanceof Error ? e.message : String(e); throw e; }).finally(async () => { await share({ running: false, step: "", error: g.__pdResearchError }); g.__pdResearch = null; });
   return g.__pdResearch;
 }
 
@@ -54,16 +65,16 @@ const Schema = z.object({
 
 async function run(): Promise<ResearchRun> {
   g.__pdResearchError = undefined;
-  const step = (s: string) => { g.__pdResearchStep = s; };
-  step("Bringing stored prices up to date…");
+  const step = (s: string) => { g.__pdResearchStep = s; return share({ running: true, step: s }); };
+  await step("Bringing stored prices up to date…");
   await warmUniverse();
-  step("Checking how each setup has done before…");
+  await step("Checking how each setup has done before…");
   const bt = await freshSwing();
   const table = bt?.tables[0].rows ?? [];
   const record = (id: SwingId): BacktestStats | null => table.find((x) => x.label === SWING[id].name)?.stats ?? null;
   const anyDay = table.find((x) => x.label.startsWith("Any day"))?.stats ?? null;
 
-  step("Screening every stored stock…");
+  await step("Screening every stored stock…");
   const nifty = (await readStored("^NSEI"))?.bars ?? [];
   const session = nifty.at(-1)?.date;
   if (!session) throw new Error("No Nifty 50 prices are stored yet. Try again in a few minutes.");
@@ -110,7 +121,7 @@ async function run(): Promise<ResearchRun> {
       note: !marketUp ? "No picks: the tested rules only buy while Nifty is above its 200-day average. Staying in cash is a decision too." : "No picks: no stock with an acceptable setup in the last two sessions." });
   }
 
-  step(`Researching ${short.map((c) => c.ticker).join(", ")}…`);
+  await step(`Researching ${short.map((c) => c.ticker).join(", ")}…`);
   const { events } = await resultsFor(short.map((c) => c.ticker)).catch(() => ({ events: [] }));
   const dossiers = await Promise.all(short.map(async (c) => {
     const sym = `${c.ticker}.NS`, last = c.bars.at(-1)!, a = atrSeries(c.bars).at(-1)!;
@@ -144,7 +155,7 @@ Headlines, last 7 days: ${news.map((n) => `[${n.time?.slice(0, 10) ?? "?"}] ${n.
   for (const d of dossiers) if (d.blocked) passed.unshift({ ticker: d.c.ticker, reason: d.blocked });
   const pickable = dossiers.filter((d) => !d.blocked);
 
-  step("The AI is weighing the shortlist…");
+  await step("The AI is weighing the shortlist…");
   const db = await read();
   let by = "Rules only", note: string | undefined, view = "";
   let chosen: { ticker: string; why: string[]; risks: string[]; conviction: string }[] = [];
@@ -176,6 +187,9 @@ Return JSON: {"marketView":"1-2 sentences","picks":[{"ticker","why":["3-4 short 
   return out;
 }
 
+/** Finished sessions from the store, or from Yahoo where nothing is stored (Vercel). */
+const finalBars = async (symbol: string) => (await readStored(symbol))?.bars ?? (await history(symbol, 400).catch(() => [])).filter((b) => b.date <= lastFinalSession());
+
 /** Shares for a pick: risk 1% of capital and put at most a fifth of it in one stock, as in the backtest. */
 export const pickQty = (capital: number, p: Pick<ResearchPick, "entry" | "stop">) =>
   Math.floor(Math.min((capital * SWING_OPTIONS.riskPct) / 100 / (p.entry - p.stop), capital / SWING_OPTIONS.maxOpen / p.entry));
@@ -188,7 +202,7 @@ export async function orderPick(runId: string, ticker: string, wanted?: number):
   const now = (await snapshots([pick.symbol]))[0];
   if (!now) throw new Error(`No current price for ${ticker}. Try again in a minute.`);
   if (now.price <= pick.stop || now.price >= pick.target) throw new Error(`${ticker} is at ₹${now.price.toFixed(2)}, already past this plan's ${now.price <= pick.stop ? "stop" : "target"}.`);
-  const score = pick.techScore ?? techScore(snapshot((await readStored(pick.symbol))?.bars ?? []));
+  const score = pick.techScore ?? techScore(snapshot(await finalBars(pick.symbol)));
   const t = await mutate((db) => {
     if (db.trades.some((x) => x.ticker === ticker && (x.status === "open" || x.status === "pending"))) throw new Error(`You already have a position or order in ${ticker}.`);
     const ids = new Set(runs.flatMap((r) => r.picks.map((p) => p.tradeId)).filter(Boolean));
@@ -214,7 +228,7 @@ export async function orderPick(runId: string, ticker: string, wanted?: number):
 export async function runsWithOutcomes(): Promise<ResearchRun[]> {
   const runs = await savedRuns();
   await Promise.all(runs.flatMap((r) => r.picks.map(async (p) => {
-    const bars = (await readStored(p.symbol))?.bars ?? [];
+    const bars = await finalBars(p.symbol);
     const i = bars.findIndex((b) => b.date > r.session);
     if (i < 0) { p.outcome = { status: "Waiting", r: null, days: 0 }; return; }
     const x = longExit(bars, i, p.stop, p.target, SWING_OPTIONS.maxDays), buy = bars[i].open, risk = p.entry - p.stop;

@@ -11,5 +11,6 @@ export async function GET() {
 export async function POST(req: Request) {
   const b = await body<{ kind?: string; marketFilter?: boolean }>(req);
   if (b?.kind !== "swing" && b?.kind !== "intraday") return fail("Choose a swing or intraday backtest.");
+  if (process.env.VERCEL) return fail("Backtests need the prices saved on your computer. Run them in the app there; the results show up here too.");
   return ok(startBacktest(b.kind, { marketFilter: b.marketFilter }));
 }

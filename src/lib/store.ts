@@ -1,4 +1,5 @@
 import "server-only";
+import { randomUUID } from "crypto";
 import { promises as fs } from "fs";
 import path from "path";
 import type { Alert, IntradayDay, Lesson, Prep, Review, Settings, Trade, Watchlist } from "./types";
@@ -52,8 +53,14 @@ async function redis<T = unknown>(cmd: (string | number)[]): Promise<T> {
 
 /** Small values outside the main document (e.g. the pasted Groww token). */
 export async function kvGet(key: string): Promise<string | null> {
-  if (redisConfig()) return redis<string | null>(["GET", `paper-desk:${key}`]);
-  try { return await fs.readFile(path.join(process.cwd(), "data", `${key}.json`), "utf8"); } catch { return null; }
+  const file = () => fs.readFile(path.join(process.cwd(), "data", `${key}.json`), "utf8").catch(() => null);
+  if (!redisConfig()) return file();
+  const v = await redis<string | null>(["GET", `paper-desk:${key}`]);
+  if (v != null || !/^(research-runs|backtest-)/.test(key)) return v;
+  // First use of the shared database: carry over saved picks and backtests from this computer.
+  const local = await file();
+  if (local != null) await redis(["SET", `paper-desk:${key}`, local, "NX"]);
+  return local;
 }
 export async function kvSet(key: string, value: string | null): Promise<void> {
   if (redisConfig()) { await redis(value == null ? ["DEL", `paper-desk:${key}`] : ["SET", `paper-desk:${key}`, value]); return; }
@@ -61,6 +68,19 @@ export async function kvSet(key: string, value: string | null): Promise<void> {
   if (value == null) { await fs.rm(f, { force: true }); return; }
   await fs.mkdir(path.dirname(f), { recursive: true });
   await fs.writeFile(f, value);
+}
+
+/**
+ * Run `f` unless another server is already doing the same job; then returns null. Without the shared
+ * database there is only one server, so it just runs. The lock frees itself after `seconds`, in case the server dies.
+ */
+export async function withLock<T>(name: string, seconds: number, f: () => Promise<T>): Promise<T | null> {
+  if (!redisConfig()) return f();
+  const key = `paper-desk:lock:${name}`, id = randomUUID();
+  if ((await redis<string | null>(["SET", key, id, "NX", "EX", seconds])) !== "OK") return null;
+  try { return await f(); } finally {
+    await redis(["EVAL", "if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) else return 0 end", 1, key, id]).catch(() => {});
+  }
 }
 
 const CAS = `if (redis.call('GET', KEYS[2]) or '0') == ARGV[1] then

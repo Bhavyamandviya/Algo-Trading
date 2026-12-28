@@ -1,7 +1,7 @@
 import "server-only";
 import { intradayExit, marketUpDays, r2, stats, stockTrades, swingBacktest, type SwingOptions } from "./backtest";
 import { roundTripCharges } from "./charges";
-import { fillOpeningVolume } from "./market";
+import { fillOpeningVolume, history } from "./market";
 import { readStored } from "./historyStore";
 import { readIntraday, updateIntradayAll } from "./intradayStore";
 import { buildScan, rulePicks, sessionFraction, validate } from "./intradayDesk";
@@ -12,6 +12,7 @@ import { SWING, SWING_IDS, swingSignals, type SwingId } from "./swing";
 import type { BacktestResult, BtTrade, Candle, SetupRecord } from "./types";
 import { promises as fs } from "fs";
 import path from "path";
+import { DATA_DIR } from "./paths";
 
 /** Loads stored prices, runs the backtests, and keeps the latest result of each kind. */
 type Kind = "swing" | "intraday";
@@ -35,7 +36,7 @@ export function startBacktest(kind: Kind, opts: { marketFilter?: boolean } = {})
 }
 
 async function storedSymbols(): Promise<string[]> {
-  const names = await fs.readdir(path.join(process.cwd(), "data", "history")).catch(() => [] as string[]);
+  const names = await fs.readdir(path.join(DATA_DIR, "history")).catch(() => [] as string[]);
   return names.filter((n) => n.endsWith(".json")).map((n) => decodeURIComponent(n.slice(0, -5)));
 }
 
@@ -215,6 +216,7 @@ async function runIntraday(job: Job): Promise<BacktestResult> {
     notes: [
       "This tests the desk's written opening-range + VWAP rule. The live desk lets the AI choose from the same shortlist, and an AI's past choices can't be replayed fairly, so live results will differ.",
       `Yahoo only offers about 60 days of 5-minute prices, so this covers just ${sessions.length} sessions. The app now saves them, so the test gets longer over time. Treat differences between rules as hints, not proof.`,
+      "The live desk also makes one opening scan at 9:15 AM, which is not part of this test.",
       "Only stocks that are liquid today are included, and sectors come from NSE's list instead of Yahoo's.",
       ...(failed.length ? [`5-minute prices couldn't be updated for ${failed.length} stocks.`] : []),
     ],
@@ -230,7 +232,7 @@ async function runIntraday(job: Job): Promise<BacktestResult> {
 export async function setupRecords(ticker: string, bars: Candle[]): Promise<SetupRecord[]> {
   if (bars.length < 260) return [];
   const saved = await savedBacktest("swing");
-  const nifty = (await readStored("^NSEI"))?.bars ?? [];
+  const nifty = (await readStored("^NSEI"))?.bars ?? (await history("^NSEI", 1800).catch(() => []));
   const o: SwingOptions = { ...SWING_OPTIONS, capital: 100000, marketFilter: true };
   const r = stockTrades(ticker, bars, SWING_IDS, o, nifty.length > 200 ? marketUpDays(nifty) : null);
   const recent = swingSignals(bars).signals.filter((s) => s.i >= bars.length - 3);

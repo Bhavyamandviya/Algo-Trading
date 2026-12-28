@@ -1,0 +1,79 @@
+import "server-only";
+import { checkAlerts } from "./alerts";
+import { istNow, isTradingDay, marketOpen } from "./dates";
+import { lastFinalSession } from "./historyStore";
+import { errMessage } from "./http";
+import { intradaySlots, runIntradayDesk } from "./intradayDesk";
+import { runResearch, savedRuns } from "./researchAgent";
+import { read, withLock } from "./store";
+import { updatePositions } from "./updatePositions";
+
+/**
+ * The app's automatic work, shared by the timer on your computer (backgroundRefresh.ts) and Vercel's
+ * schedule (/api/cron). Everything here is safe to run twice: each part first checks whether it is
+ * due, and a lock in the shared database stops two servers from placing the same trades.
+ */
+/** Today, and minutes since midnight, in India. */
+const clock = () => { const d = istNow(); return { day: d.toISOString().slice(0, 10), mins: d.getUTCHours() * 60 + d.getUTCMinutes() }; };
+
+/** Alerts, the intraday desk when it is due, then fills, stops and targets. Does nothing outside market hours. */
+export async function marketCheck(): Promise<string[]> {
+  const { day, mins } = clock();
+  // After the close, keep checking until 4:30 PM so intraday trades close at the official closing
+  // price once Yahoo posts it (usually a few minutes after 3:30). Re-running is harmless.
+  const afterClose = mins >= 932 && mins < 990 && isTradingDay(day);
+  if (!marketOpen() && !afterClose) return ["Market closed: nothing to do."];
+  const log: string[] = [];
+  const attempt = async (what: string, f: () => Promise<string | null>) => {
+    try { const s = await f(); if (s) log.push(s); } catch (e) { log.push(`${what} failed: ${errMessage(e)}`); }
+  };
+  const alerts = attempt("Alert check", async () => { const r = await checkAlerts(); return r.fired.length ? `alerts fired: ${r.fired.map((a) => a.ticker).join(", ")}` : null; });
+  // Intraday desk between 9:15 and 2:30 if switched on: an opening scan at 9:15 (at most one trade),
+  // then again every 20 minutes while a slot is free (a trade closed, or nothing was clear earlier).
+  // If Yahoo has no prices for today yet, the opening scan saves nothing and the next check retries.
+  if (marketOpen() && mins >= 555 && mins < 870) {
+    await attempt("Intraday desk", () => withLock("desk", 290, async () => {
+      const db = await read();
+      const last = db.intraday[day]?.ranAt.slice(11);
+      const lastMins = last ? +last.slice(0, 2) * 60 + +last.slice(3, 5) : -1;
+      const due = !db.intraday[day] || (mins - lastMins >= 20 && intradaySlots(db, day).free > 0);
+      if (!db.settings.intradayAuto || !due) return null;
+      const r = await runIntradayDesk(true);
+      return `intraday desk ${r.ranAt}: ${r.picks.filter((p) => p.tradeId).length} orders placed from ${r.scanned.length} stocks (${r.by})`;
+    }));
+  }
+  await alerts;
+  await attempt("Price check", async () => {
+    const r = await updatePositions();
+    return `price check ${r.at} IST: ${r.updated} checked, ${r.filled} filled, ${r.closed} closed, ${r.expired} expired (${r.source})`;
+  });
+  return log;
+}
+
+/**
+ * Research agent: once per finished session, from 6 PM (NSE's delivery and F&O files are out by then)
+ * or any time the market is shut before 9 AM or on a non-trading day.
+ */
+export async function researchDue(): Promise<boolean> {
+  const { day, mins } = clock(), session = lastFinalSession();
+  if (marketOpen() || !(mins >= 1080 || mins < 540 || !isTradingDay(day))) return false;
+  return !(await savedRuns()).some((r) => r.session === session && !r.note?.includes("didn't finish"));
+}
+
+export async function researchJob(): Promise<string> {
+  const r = await withLock("research", 300, async () => ((await researchDue()) ? runResearch() : null));
+  return r ? `research agent: ${r.picks.length} picks from ${r.screened} stocks (${r.by})` : "research agent: already done, or running elsewhere";
+}
+
+/** Vercel's evening run: a last price check on final prices, setup alerts, then research. */
+export async function eveningCheck(): Promise<string[]> {
+  const log: string[] = [];
+  for (const [what, f] of [
+    ["Price check", async () => { const r = await updatePositions(); return `price check: ${r.updated} checked, ${r.closed} closed, ${r.expired} expired`; }],
+    ["Alert check", async () => `alerts fired: ${(await checkAlerts()).fired.length}`],
+    ["Research agent", researchJob],
+  ] as [string, () => Promise<string>][]) {
+    try { log.push(await f()); } catch (e) { log.push(`${what} failed: ${errMessage(e)}`); }
+  }
+  return log;
+}

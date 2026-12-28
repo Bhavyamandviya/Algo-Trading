@@ -1,6 +1,7 @@
 import "server-only";
 import { promises as fs } from "fs";
 import path from "path";
+import { DATA_DIR } from "./paths";
 import { inflateRawSync } from "zlib";
 import { addDays, isTradingDay, istNow, todayIST } from "./dates";
 import type { DeliveryInfo, FnoInfo, MetricRow } from "./types";
@@ -14,7 +15,7 @@ import type { DeliveryInfo, FnoInfo, MetricRow } from "./types";
  * NSE's website blocks scripts from its live option chain, so this is the picture at the last close,
  * never live. Each day is boiled down to one JSON file in data/nse/ and downloaded once.
  */
-const DIR = path.join(process.cwd(), "data", "nse");
+const DIR = path.join(DATA_DIR, "nse");
 const HOST = "https://nsearchives.nseindia.com";
 const mem = new Map<string, unknown>();
 const missing = new Map<string, number>(); // "not there" answers, remembered for 20 minutes

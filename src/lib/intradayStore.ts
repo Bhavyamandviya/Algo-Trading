@@ -1,6 +1,7 @@
 import "server-only";
 import { promises as fs } from "fs";
 import path from "path";
+import { DATA_DIR } from "./paths";
 import { todayIST } from "./dates";
 import { lastFinalSession } from "./historyStore";
 import { intradayBars } from "./market";
@@ -10,7 +11,7 @@ import type { Candle } from "./types";
  * 5-minute bars kept in data/intraday5/ for the intraday backtest. Yahoo only offers about the last
  * 60 days, so each update adds to what is already saved and the history grows from here.
  */
-const DIR = path.join(process.cwd(), "data", "intraday5");
+const DIR = path.join(DATA_DIR, "intraday5");
 type Packed = [date: string, time: string, o: number, h: number, l: number, c: number, v: number];
 const fileFor = (s: string) => path.join(DIR, `${encodeURIComponent(s)}.json`);
 const r2 = (v: number) => Math.round(v * 100) / 100;

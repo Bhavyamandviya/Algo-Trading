@@ -2,7 +2,7 @@ import "server-only";
 import * as groww from "./groww";
 import { errMessage } from "./http";
 import { history, intradayBars } from "./market";
-import { mutate, read } from "./store";
+import { kvGet, kvSet, mutate, read, storageKind } from "./store";
 import { todayIST } from "./dates";
 import { evaluate, istStamp, type TradeUpdate } from "./trades";
 import type { Candle } from "./types";
@@ -18,8 +18,11 @@ export interface UpdateResult {
 const g = globalThis as unknown as { __pdLast?: UpdateResult | null; __pdRunning?: Promise<UpdateResult> | null };
 
 
-/** The most recent update, whether started by you or by the background refresh. */
-export const lastUpdate = () => g.__pdLast ?? null;
+/** The most recent update, whether started by you, the background refresh or Vercel's schedule. */
+export async function lastUpdate(): Promise<UpdateResult | null> {
+  if (storageKind() !== "redis") return g.__pdLast ?? null;
+  try { return JSON.parse((await kvGet("last-check")) ?? "null"); } catch { return g.__pdLast ?? null; }
+}
 
 /**
  * Check every open trade and pending order against the latest prices and close or fill any that
@@ -28,7 +31,7 @@ export const lastUpdate = () => g.__pdLast ?? null;
  * Overlapping calls share one run.
  */
 export function updatePositions(): Promise<UpdateResult> {
-  g.__pdRunning ??= run().then((r) => (g.__pdLast = r)).finally(() => { g.__pdRunning = null; });
+  g.__pdRunning ??= run().then(async (r) => { if (storageKind() === "redis") await kvSet("last-check", JSON.stringify(r)).catch(() => {}); return (g.__pdLast = r); }).finally(() => { g.__pdRunning = null; });
   return g.__pdRunning;
 }
 

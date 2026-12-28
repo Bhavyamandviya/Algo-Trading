@@ -14,8 +14,7 @@ import { topMovers } from "./universe";
 import type { Candle, IntradayDay, IntradayPick, Trade } from "./types";
 
 /**
- * Intraday desk for stocks (paper only). After the first 15 minutes of trading it screens the whole
- * NSE market (about 2,450 stocks) on one live snapshot, then scans the 30 strongest movers plus your
+ * Intraday desk for stocks (paper only). From the 9:15 open it screens the whole NSE market (about 2,450 stocks) on one live snapshot, then scans the 30 strongest movers plus your
  * watchlist, Sunday prep's intraday picks and a few very liquid Nifty stocks on real 5-minute and
  * daily data, and places the clearest setups (long or short) as intraday paper orders that close by
  * 3:30 PM. It scans again through the day whenever a slot is free (see `intradaySlots`).
@@ -36,19 +35,22 @@ export const sessionFraction = (time: string) => {
   return Math.min(1, Math.max(0.05, (h * 60 + m - 555) / 375));
 };
 
-async function scan(ticker: string, today: string): Promise<Scan | null> {
+/** Before 9:30 the opening range hasn't formed, so the opening scan works from the gap and the previous day's levels. */
+export const isOpening = (time: string) => time < "09:30";
+
+async function scan(ticker: string, today: string, opening: boolean): Promise<Scan | null> {
   try {
     const sym = `${ticker}.NS`;
     const [daily, intra] = await Promise.all([history(sym, 90), intradayBars(sym, 2)]);
-    return buildScan(ticker, daily.filter((b) => b.date < today), intra.filter((b) => b.date === today));
+    return buildScan(ticker, daily.filter((b) => b.date < today), intra.filter((b) => b.date === today), opening);
   } catch {
     return null;
   }
 }
 
 /** The desk's reading of one stock from its earlier daily bars and today's 5-minute bars so far. The backtest uses it too. */
-export function buildScan(ticker: string, prev: Candle[], day: Candle[]): Scan | null {
-  if (prev.length < 25 || day.length < 3) return null;
+export function buildScan(ticker: string, prev: Candle[], day: Candle[], opening = false): Scan | null {
+  if (prev.length < 25 || day.length < (opening ? 1 : 3)) return null;
   const p = prev[prev.length - 1];
   const a = atrSeries(prev).at(-1) ?? null;
   if (!a) return null;
@@ -75,7 +77,10 @@ export function buildScan(ticker: string, prev: Candle[], day: Candle[]): Scan |
   // Prefer stocks that move enough to trade, trade enough to fill, and are already showing direction.
   const aligned = (s.last > s.vwap && s.last > s.orHigh) || (s.last < s.vwap && s.last < s.orLow);
   s.score = Math.min(s.atrPct, 4) + Math.min(Math.abs(s.gapPct), 3) + Math.min(s.relVol, 3) + (aligned ? 2 : 0) - (s.turnoverCr < 50 ? 5 : 0);
-  s.summary = `₹${r2(last)} (${s.changePct.toFixed(2)}% today, gap ${s.gapPct.toFixed(2)}%), VWAP ${r2(s.vwap)}, opening range ${r2(s.orLow)}–${r2(s.orHigh)}, day range ${r2(s.dayLow)}–${r2(s.dayHigh)}, previous day H ${r2(p.high)} L ${r2(p.low)} C ${r2(p.close)}, pivot ${r2(pivot)} (S1 ${r2(s.s1)}, R1 ${r2(s.r1)}), daily ATR ${r2(a)} (${s.atrPct.toFixed(1)}%), volume ${s.relVol.toFixed(1)}× normal for this time, ${s.trend}, avg turnover ₹${Math.round(s.turnoverCr)} Cr/day`;
+  const levels = opening
+    ? `opened ${r2(s.open)}, range since the open ${r2(s.dayLow)}–${r2(s.dayHigh)} (VWAP, opening range and volume not formed yet)`
+    : `VWAP ${r2(s.vwap)}, opening range ${r2(s.orLow)}–${r2(s.orHigh)}, day range ${r2(s.dayLow)}–${r2(s.dayHigh)}`;
+  s.summary = `₹${r2(last)} (${s.changePct.toFixed(2)}% today, gap ${s.gapPct.toFixed(2)}%), ${levels}, previous day H ${r2(p.high)} L ${r2(p.low)} C ${r2(p.close)}, pivot ${r2(pivot)} (S1 ${r2(s.s1)}, R1 ${r2(s.r1)}), daily ATR ${r2(a)} (${s.atrPct.toFixed(1)}%), ${opening ? "" : `volume ${s.relVol.toFixed(1)}× normal for this time, `}${s.trend}, avg turnover ₹${Math.round(s.turnoverCr)} Cr/day`;
   return s;
 }
 
@@ -93,6 +98,9 @@ export function validate(p: { side: string; entry: number; stop: number; target:
   const long = /long|buy/i.test(p.side);
   if (long ? !(p.stop < p.entry && p.entry < p.target) : !(p.target < p.entry && p.entry < p.stop)) return "levels on the wrong side";
   if (Math.abs(p.entry - s.last) / s.last > 0.015) return "entry more than 1.5% from the price";
+  // Tested 28 Dec 2026 on 40 sessions: buying the day's biggest gaps up (or shorting gaps down) at
+  // 9:15 lost 0.47R a trade (range -0.66 to -0.28), far worse than waiting.
+  if (time < "09:20" && Math.abs(s.gapPct) >= 1.5 && long === s.gapPct > 0) return "chasing a big gap in the first 5 minutes; this lost clearly in testing";
   const risk = Math.abs(p.entry - p.stop);
   // 24 Dec 2026: an M&M short with a stop 0.24× ATR away was taken out by an ordinary midday bounce.
   if (risk < s.atr * 0.3) return "stop inside normal noise (under 0.3× ATR)";
@@ -130,7 +138,7 @@ async function run(force: boolean): Promise<IntradayDay> {
   if (!force && db.intraday[today]) return db.intraday[today];
   if (!marketOpen()) throw new Error("The intraday scan runs during market hours (Mon–Fri 9:15 AM–3:30 PM IST).");
   const now = istStamp();
-  if (now.slice(11) < "09:30") throw new Error("Wait until 9:30 AM so the 15-minute opening range has formed.");
+  const opening = isOpening(now.slice(11));
   if (now.slice(11) >= "14:30") throw new Error("It's after 2:30 PM: too late to start new intraday trades today.");
 
   const slots = intradaySlots(db, today);
@@ -155,7 +163,9 @@ async function run(force: boolean): Promise<IntradayDay> {
   }
   const tickers = [...new Set([...db.settings.watchlist, ...prepIntraday, ...movers, ...LIQUID])].slice(0, 50);
   const scanned: (Scan | null)[] = [];
-  for (let i = 0; i < tickers.length; i += 10) scanned.push(...(await Promise.all(tickers.slice(i, i + 10).map((t) => scan(t, today)))));
+  for (let i = 0; i < tickers.length; i += 10) scanned.push(...(await Promise.all(tickers.slice(i, i + 10).map((t) => scan(t, today, opening)))));
+  // Save nothing yet, so the next check (2 minutes later) tries again instead of waiting 20 minutes.
+  if (opening && !scanned.some(Boolean)) throw new Error("no prices for today yet, trying again at the next check");
   const scans = scanned.filter((s): s is Scan => !!s && s.turnoverCr >= 50 && s.atrPct >= 0.8);
   scans.sort((a, b) => b.score - a.score);
   const shortlist = scans.slice(0, 12);
@@ -173,7 +183,8 @@ async function run(force: boolean): Promise<IntradayDay> {
   await Promise.all([...shortlist.map((x) => lookup(x.ticker)), ...held.map((t) => (t.sector ? (sectorOf.set(t.ticker, t.sector), t.sector) : lookup(t.ticker)))]);
   const usedSectors = new Map<string, string>(); // sector → the stock already in it
   for (const t of held) { const sec = sectorOf.get(t.ticker); if (sec && !usedSectors.has(sec)) usedSectors.set(sec, t.ticker); }
-  const max = slots.free;
+  // One trade at most in the opening scan, so slots are left for setups that form after 9:30.
+  const max = opening ? 1 : slots.free;
   const lessons = activeLessons(db.lessons, db.trades, db.settings.riskPct);
   // Skip stocks already traded intraday today or already held (open or pending) in any trade, so one stock never gets a double position.
   const busy = new Set(db.trades.filter((t) => t.status === "open" || t.status === "pending" || (t.horizon === "intraday" && t.openedOn === today && t.status !== "cancelled")).map((t) => t.ticker));
@@ -189,7 +200,7 @@ async function run(force: boolean): Promise<IntradayDay> {
       const r = await research(PickSchema, `Today is ${today}, time ${now.slice(11)} IST. You are picking INTRADAY paper trades in NSE cash stocks for a learner (educational, not advice). ${market}
 Real data now (5-minute and daily candles):
 ${shortlist.map((s) => `- ${s.ticker} [${sectorOf.get(s.ticker) || "sector unknown"}]: ${s.summary}`).join("\n")}
-${lessonsPrompt(lessons).replace('if this setup breaks any of them, say which in "ruleWarnings"', "skip setups that break them")}${bookRulesPrompt("intraday")}
+${opening ? `This is the OPENING scan: the 15-minute opening range, VWAP and volume are not available, so ignore any rule below that needs them and don't claim them. Judge from the gap, the first prices, the previous day's high/low/close, the pivots, the trend and Nifty. Never buy a stock that gapped up 1.5% or more, or short one that gapped down that much: chasing big gaps at the open lost clearly in testing. The first minutes are wild, so keep the stop at least 0.35× the daily ATR away.\n` : ""}${lessonsPrompt(lessons).replace('if this setup breaks any of them, say which in "ruleWarnings"', "skip setups that break them")}${bookRulesPrompt("intraday")}
 Sectors already in use (don't pick another stock from these): ${[...usedSectors.keys()].join(", ") || "none"}. Pick at most one stock per sector, and at most ${max} setups, only where the picture is clear: e.g. opening-range breakout or breakdown with VWAP agreeing, a pullback to VWAP in a trending stock, or a rejection at the previous day's high/low or pivot. Longs or shorts (intraday shorts are allowed: on a weak day, look for shorts). After 11 AM don't chase a stock sitting at its day's high or low after a big move: enter on a pullback towards VWAP instead, with the stop beyond that pullback. Skip everything if nothing is clear, and say why in "note".
 Each order also pays about 0.05–0.1% in round-trip charges (brokerage, STT, fees, GST), so avoid tiny targets. Rules: entry within 1% of the current price; stop beyond a real level, between 0.3× and 0.8× the daily ATR from entry; target at least 1.5× the risk and realistic before 3:15 PM.
 Return JSON: {"note":"one or two sentences on today's market and why you picked these","picks":[{"ticker","side":"Long|Short","entry","stop","target","rationale":"one sentence naming the levels"}]}`);

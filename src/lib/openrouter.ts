@@ -10,7 +10,7 @@ import type { z } from "zod";
  * Pick one with AI_PROVIDER and its key in .env; AI_MODEL overrides the model.
  */
 export const COMPAT = {
-  openrouter: { name: "OpenRouter", base: "https://openrouter.ai/api/v1", keyEnv: "OPENROUTER_API_KEY", models: ["z-ai/glm-5.3:free", "google/gemma-4-31b-it:free", "openrouter/free"] },
+  openrouter: { name: "OpenRouter", base: "https://openrouter.ai/api/v1", keyEnv: "OPENROUTER_API_KEY", models: ["z-ai/glm-5.3:free", "google/gemma-4-31b-it:free", "google/gemma-4-26b-a4b-it:free"] },
   gemini: { name: "Google Gemini", base: "https://generativelanguage.googleapis.com/v1beta/openai", keyEnv: "GEMINI_API_KEY", models: ["gemini-3.5-flash", "gemini-flash-lite-latest", "gemini-3.1-flash-lite"] },
   groq: { name: "Groq", base: "https://api.groq.com/openai/v1", keyEnv: "GROQ_API_KEY", models: [] as string[] },
   deepseek: { name: "DeepSeek", base: "https://api.deepseek.com/v1", keyEnv: "DEEPSEEK_API_KEY", models: ["deepseek-chat"] },

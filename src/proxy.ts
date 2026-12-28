@@ -13,9 +13,13 @@ export async function passwordHash(pw: string) {
 }
 
 export async function proxy(req: NextRequest) {
+  // Scheduled jobs carry their own secret, checked in the route.
+  if (req.nextUrl.pathname.startsWith("/api/cron/")) return NextResponse.next();
   const pw = process.env.APP_PASSWORD;
-  if (!pw) return NextResponse.next();
-  if (req.cookies.get(COOKIE)?.value === (await passwordHash(pw))) return NextResponse.next();
+  // On Vercel with a database connected, your trades would be open to anyone with the link: stay shut until a password is set.
+  const exposed = !!process.env.VERCEL && !!(process.env.KV_REST_API_URL ?? process.env.UPSTASH_REDIS_REST_URL);
+  if (!pw && !exposed) return NextResponse.next();
+  if (pw && req.cookies.get(COOKIE)?.value === (await passwordHash(pw))) return NextResponse.next();
   if (req.nextUrl.pathname.startsWith("/api/")) return NextResponse.json({ error: "Sign in first." }, { status: 401 });
   const url = req.nextUrl.clone();
   url.pathname = "/login";

@@ -1,6 +1,7 @@
 import "server-only";
 import { promises as fs } from "fs";
 import path from "path";
+import { DATA_DIR } from "./paths";
 import { addDays, istNow, isTradingDay, todayIST } from "./dates";
 import type { Candle } from "./types";
 
@@ -22,7 +23,7 @@ export type DailyFetcher = (symbol: string, from: Date) => Promise<Candle[]>;
 interface StoredFile { symbol: string; from: string; savedAt: string; bars: Candle[] }
 interface Mem { at: number; file: StoredFile; live: Candle | null }
 
-const DIR = path.join(process.cwd(), "data", "history");
+const DIR = path.join(DATA_DIR, "history");
 const FULL_DAYS = 5 * 366;
 const FINAL_MINS = 16 * 60 + 30; // after 4:30 PM IST today's daily bar is final
 const g = globalThis as unknown as { __pdHist?: Map<string, Mem>; __pdHistBusy?: Map<string, Promise<Mem>> };
@@ -67,7 +68,7 @@ async function save(f: StoredFile) {
       }
     }
   } catch {
-    // Read-only disk (e.g. Vercel): carry on without the file; data still comes from Yahoo.
+    // Disk not writable: carry on without the file; data still comes from Yahoo.
   }
 }
 

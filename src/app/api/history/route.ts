@@ -1,3 +1,4 @@
+import { after } from "next/server";
 import { errMessage, fail, ok } from "@/lib/http";
 import { storeInfo, warmUniverse } from "@/lib/historyUniverse";
 import { storedHistory } from "@/lib/market";
@@ -20,6 +21,6 @@ export async function GET(req: Request) {
 
 /** Start updating the whole store in the background (liquid NSE stocks + yours). */
 export async function POST() {
-  warmUniverse().catch(() => {});
+  after(warmUniverse().catch(() => {})); // on Vercel, keeps the server alive until it finishes
   return ok(await storeInfo());
 }

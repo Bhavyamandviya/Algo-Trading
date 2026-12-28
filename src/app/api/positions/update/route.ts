@@ -12,5 +12,5 @@ export async function POST() {
 
 /** When the last check ran (by you or the background refresh), without running a new one. */
 export async function GET() {
-  return ok(lastUpdate());
+  return ok(await lastUpdate());
 }

@@ -67,7 +67,31 @@ Requests also set `fallbacks: "default"` (beta `server-side-fallback-2026-07-01`
 
 All trades, reviews, prep and settings are saved in `data/paper-desk.json`, which is created on first save and git-ignored. Back that file up to keep your history.
 
-This file-based storage only suits running the app on your own computer. To deploy it (for example on Vercel), swap `src/lib/store.ts` for a database.
+To use the app on Vercel too, connect Upstash Redis (below). Then this computer and the website share the same trades.
+
+## Running on Vercel
+
+On Vercel nothing runs between visits, so `vercel.json` sets two [Vercel Schedules](https://vercel.com/docs/schedules) (beta, included in the free plan):
+
+| Schedule | When (India time, Mon to Fri) | What it does |
+|---|---|---|
+| `market-check` | Every 15 minutes, 9:00 AM to 4:45 PM | Alerts, the intraday desk when a scan is due, fills, stops and targets |
+| `evening-research` | 6:30 PM, again at 8:30 PM if the first didn't finish | Final prices, setup alerts, the research agent |
+
+On the free plan each run can start up to 15 minutes late. Stops and targets are still checked on every 5-minute bar, so results stay right; they just show up later.
+
+Set-up, in this order:
+
+1. In Vercel, open the project, then **Storage**, and add **Upstash for Redis** (region Mumbai). Connect it to the project.
+2. Copy `KV_REST_API_URL` and `KV_REST_API_TOKEN` into `.env` here and open the local app once. This copies your trades, picks and backtests into the shared database. Do it before the website first uses the database.
+3. In Vercel, under **Settings → Environment Variables**, add `APP_PASSWORD`, `CRON_SECRET` (random, 16+ characters) and your AI keys (`GEMINI_API_KEY`, and `OPENROUTER_API_KEY` if you use it).
+4. Deploy. The schedules appear in the project's dashboard, where you can also run one by hand.
+
+Good to know:
+
+- With a database but no `APP_PASSWORD`, the website stays locked, so your trades are never public.
+- Both copies can run at once: a lock in the database stops them placing the same trades.
+- Backtests run only on your computer, because Vercel keeps no price files. Their results show on the website. Open the local app every few weeks so it saves 5-minute prices before Yahoo drops them (about 60 days).
 
 ## Project layout
 
