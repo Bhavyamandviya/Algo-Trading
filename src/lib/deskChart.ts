@@ -3,10 +3,10 @@ import { detectPatterns } from "./patterns";
 import type { Candle } from "./types";
 
 /**
- * The chart check the intraday desk's AI reads for each stock before it may pick it: the weekly and
- * daily trend, the nearest levels in the way, and how far and how recently today's move went. Facts
- * only, worked out in code. It blocks nothing by itself: on 41 sessions to 28 Dec 2026 no such filter
- * was proven to help, so the desk's fixed rules stay in validate().
+ * The chart check the intraday desk's AI reads for each stock before it may pick it: how far and how
+ * recently today's move went, the nearest levels, and the weekly and daily trend. Facts only, worked
+ * out in code. It blocks nothing by itself: on 41 sessions to 28 Dec 2026 no such filter was proven to
+ * help, so the desk's fixed rules stay in validate().
  */
 const f2 = (v: number) => v.toFixed(2);
 const mins = (t = "") => +t.slice(0, 2) * 60 + +t.slice(3, 5);
@@ -28,23 +28,26 @@ export function chartCheck(prev: Candle[], day: Candle[]): string {
   // From yesterday's close, so a gap counts as part of the move already made.
   const base = prev[prev.length - 1].close;
   return [
+    `today's move so far ${((last - base) / a).toFixed(1)}× ATR from yesterday's close; now ${((last - lo.low) / a).toFixed(1)}× ATR above the day's low (made ${ago(lo)} min ago) and ${((hi.high - last) / a).toFixed(1)}× ATR below its high (made ${ago(hi)} min ago)`,
     `weekly ${p.stage?.label.split(". ")[0] ?? "stage unknown"}`,
     `daily ${p.structure}`,
     above ? `resistance ${f2(above.low)}–${f2(above.high)} (${away(above.low)})` : "no resistance zone above",
     below ? `support ${f2(below.low)}–${f2(below.high)} (${away(below.high)})` : "no support zone below",
     ...(inside ? [`price is inside a zone ${f2(inside.low)}–${f2(inside.high)}`] : []),
     `20-day high ${f2(hi20)}, low ${f2(lo20)}`,
-    `today's move so far ${((last - base) / a).toFixed(1)}× ATR from yesterday's close; now ${((last - lo.low) / a).toFixed(1)}× ATR above the day's low (made ${ago(lo)} min ago) and ${((hi.high - last) / a).toFixed(1)}× ATR below its high (made ${ago(hi)} min ago)`,
     ...(back ? [`last 30 minutes ${((last / back - 1) * 100).toFixed(2)}%`] : []),
     `last closes ${day.slice(-6).map((b) => f2(b.close)).join(", ")}`,
   ].map((s) => s.replace(/\.$/, "")).join("; ");
 }
 
-/** How the AI must use it. Figures are from the desk's rule replayed on 41 sessions, 28 Oct to 28 Dec 2026. */
-export const CHART_RULES = `Read each stock's "Chart" line BEFORE picking it, in this order: weekly and daily trend, levels in the way, then how much of today's move is already done.
-- Is there room? If a resistance zone (support, for shorts) sits between entry and target, skip it or explain why it should break.
-- Is it late? A stock that has already moved more than about 1.2× its ATR on the day has often finished for the day: such trades averaged −0.16R in testing (71 trades, a hint, not proof). If the day's extreme was made a while ago and price is drifting back, the move may be over.
-- Does the last half hour agree with the trade's direction? Don't buy a falling price or short a rising one just because the day's change looks strong.
-- On 29 Dec 2026 five of seven trades were stopped: four longs bought after stocks were already up strongly while Nifty was sliding, and a short sold as the price was rising off its low. Don't repeat that; it is one day, so weigh it, don't ban longs or shorts because of it.
-In each pick's rationale name the chart reason, and in "note" say what the charts ruled out.
+/**
+ * How the AI must use it. Order and weights follow the desk's rule replayed on 41 sessions, 28 Oct to
+ * 28 Dec 2026 (334 trades): the 71 late ones averaged -₹110 and the other 263 -₹1, while a level in the
+ * way, a last half hour against the trade and the weekly trend made no useful difference.
+ */
+export const CHART_RULES = `Read each stock's "Chart" line BEFORE picking it. Weigh it in this order:
+1. Is it late? This matters most. A long already up more than about 1.2× its ATR from yesterday's close (a short already down that much) has often finished for the day: in testing such trades lost about 0.2R each, while the others about broke even (a lean, not proof). Skip a late stock unless fresh news and a clear pullback give a new reason, and say so. If the day's extreme was made a while ago and price is drifting back, the move may be over.
+2. Is there room, and does the last half hour agree? A level between entry and target, or a last half hour against the trade, is a caution to weigh, not a reason to skip by itself: neither predicted losses in testing.
+3. Weekly and daily trend: background only for a trade that closes today. Don't pick or reject a stock because of the weekly stage. This order replaces the "weekly trend first" advice in the book rules below, which is for longer trades.
+Don't ban longs or shorts because of one bad day. In each pick's rationale say how much of its ATR the stock has already moved, and in "note" say which stocks were ruled out as late.
 `;
