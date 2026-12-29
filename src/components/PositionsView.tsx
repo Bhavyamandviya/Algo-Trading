@@ -192,7 +192,7 @@ export default function PositionsView() {
                     <td className="v">{t.qty}</td>
                     <td className="v">{fmt(costBasis(t))}{t.fillPrice != null && t.fillPrice !== t.entry && <div className="note">planned {fmt(t.entry)}</div>}</td>
                     <td className="v">{fmt(t.lastPrice)}<div className="note">{when(t.lastChecked)}</div></td>
-                    <td className="v">{fmt(t.stop)} / {fmt(t.target)}</td>
+                    <td className="v">{fmt(t.stop)} / {fmt(t.target)}{t.maxSessions && <div className="note">sold after {t.maxSessions} trading days at most</div>}</td>
                     <td className={`v ${tone(p)}`}>{rupees(p)}<div className="note">after ₹{fmt(c)} charges</div></td>
                     <td style={{ whiteSpace: "nowrap" }}>
                       <input id={`exit-${t.id}`} type="number" step="any" placeholder="Exit ₹" style={{ width: 96 }} aria-label={`Exit price for ${t.ticker}`} value={exits[t.id] ?? ""} onChange={(e) => setExits({ ...exits, [t.id]: e.target.value })} />{" "}
@@ -205,7 +205,7 @@ export default function PositionsView() {
             </tbody>
           </table></div>
         ) : <p className="empty">No open positions. <Link href="/">Analyse a stock</Link> and place a paper order; it appears here once price reaches the entry.</p>}
-        <p className="note">Run the update after 3:30 PM IST, or any time during the day with Groww connected. It checks every price bar since the fill (5-minute bars with Groww, daily bars otherwise): the first touch of the stop or target closes it there, at the open if price gapped past it. If one bar touched both, or the stop was touched on the fill bar, it counts as a stop. Intraday trades close at the day&apos;s last price once the session ends.</p>
+        <p className="note">Run the update after 3:30 PM IST, or any time during the day with Groww connected. It checks every price bar since the fill (5-minute bars with Groww, daily bars otherwise): the first touch of the stop or target closes it there, at the open if price gapped past it. If one bar touched both, or the stop was touched on the fill bar, it counts as a stop. Intraday trades close at the day&apos;s last price once the session ends. Research agent trades close at the end of their 20th trading day if neither level was reached.</p>
       </section>
 
       <section className="panel">

@@ -2,6 +2,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import IntradayPanel from "@/components/IntradayPanel";
+import MorningNotePanel from "@/components/MorningNotePanel";
 import { Spinner, Tile, api } from "@/components/ui";
 import { addDays, niceDate, todayIST } from "@/lib/dates";
 import { httpsOnly } from "@/lib/format";
@@ -77,6 +78,8 @@ export default function DashboardView() {
         </span>
       </div>
       {d.errors.length > 0 && <div className="banner">Some sources didn&apos;t respond: {d.errors.join("; ")}. Everything else is shown.</div>}
+
+      <MorningNotePanel />
 
       <IntradayPanel />
 

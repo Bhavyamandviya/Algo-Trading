@@ -55,7 +55,8 @@ const sessionOver = (day: string, now: string) => now.slice(0, 10) > day || (now
  * Filled trades close at the first stop or target touch. A gap past either level exits at the open.
  * If one bar touches both, it counts as a stop, since we can't know which came first; on the bar the
  * order filled, only the stop is checked, for the same reason. Intraday trades close at the session's
- * official closing price, once it is published. Uses 5-minute bars (Groww) where available and daily bars (Yahoo) for anything older.
+ * official closing price, once it is published, and so do trades with a time limit (`maxSessions`) on
+ * their last day. Uses 5-minute bars (Groww) where available and daily bars (Yahoo) for anything older.
  */
 export function evaluate(t: Trade, daily: Candle[], intra: Candle[] | null = null, ltp: number | null = null, now = istStamp()): TradeUpdate | null {
   const intraday = t.horizon === "intraday";
@@ -101,7 +102,10 @@ export function evaluate(t: Trade, daily: Candle[], intra: Candle[] | null = nul
     }
   }
 
-  for (; i < bars.length; i++) {
+  // Daily bars exist only for days the market opened, so counting them skips weekends and holidays.
+  const lastDay = session ?? (t.maxSessions ? daily.filter((b) => b.date >= (upd.filledOn ?? t.filledOn ?? t.openedOn))[t.maxSessions - 1]?.date ?? null : null);
+
+  for (; i < bars.length && (!lastDay || bars[i].date <= lastDay); i++) {
     const b = bars[i];
     const exitAt = (exit: number, reason: "Stop hit" | "Target hit"): TradeUpdate =>
       ({ ...upd, status: "closed", exit: r2(exit), closedOn: b.date, exitReason: reason, lastPrice: b.close, lastChecked: stamp(b) });
@@ -112,16 +116,16 @@ export function evaluate(t: Trade, daily: Candle[], intra: Candle[] | null = nul
     if (long ? b.high >= t.target : b.low <= t.target) return exitAt(t.target, "Target hit");
   }
 
-  if (session && sessionOver(session, now)) {
+  if (lastDay && sessionOver(lastDay, now)) {
     // Close at the session's official closing price, not the last 5-minute bar seen. Yahoo posts it
     // as a 15:30 bar a few minutes after the close; until then the 15:25 bar is still changing.
     // Groww has no 15:30 bar, so after 16:00 fall back to the day's daily close.
-    const closeBar = (intra ?? []).find((b) => b.date === session && (b.time ?? "") >= "15:30")
-      ?? (now.slice(0, 10) > session || now.slice(11) >= "16:00"
-        ? daily.find((b) => b.date === session) : undefined);
+    const closeBar = (intra ?? []).find((b) => b.date === lastDay && (b.time ?? "") >= "15:30")
+      ?? (now.slice(0, 10) > lastDay || now.slice(11) >= "16:00"
+        ? daily.find((b) => b.date === lastDay) : undefined);
     if (closeBar) {
       const exit = r2(closeBar.close);
-      return { ...upd, status: "closed", exit, closedOn: session, exitReason: "Intraday close", lastPrice: exit, lastChecked: `${session} 15:30` };
+      return { ...upd, status: "closed", exit, closedOn: lastDay, exitReason: session ? "Intraday close" : "Time up", lastPrice: exit, lastChecked: `${lastDay} 15:30` };
     }
   }
   const m = mark();

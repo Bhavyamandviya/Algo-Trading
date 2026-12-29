@@ -88,7 +88,7 @@ function swings(c: Candle[], k: number, from = 0): { highs: Swing[]; lows: Swing
 interface CandleHit { name: string; bias: Bias; key: string; detail: string }
 
 /** Candlestick patterns completed at bar i. Context (the move before) decides which name applies. */
-function candlesAt(c: Candle[], i: number, a: number): CandleHit[] {
+export function candlesAt(c: Candle[], i: number, a: number): CandleHit[] {
   if (i < 6 || !a) return [];
   const b = c[i], p = c[i - 1], pp = c[i - 2];
   const body = Math.abs(b.close - b.open), range = b.high - b.low;

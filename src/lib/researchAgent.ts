@@ -215,6 +215,7 @@ export async function orderPick(runId: string, ticker: string, wanted?: number):
       scores: { technical: score, fundamental: null, moneyFlow: null }, technicals: pick.facts, fundamentals: [], moneyFlow: [],
     }, { entry: pick.entry, stop: pick.stop, target: pick.target, qty }, `Research agent, ${pick.setupName} (${pick.conviction} conviction): ${pick.why.join(" ")} Risks: ${pick.risks.join(" ")} Plan: sell after ${SWING_OPTIONS.maxDays} sessions if neither level is hit.`);
     trade.sector = pick.industry || undefined;
+    trade.maxSessions = SWING_OPTIONS.maxDays;
     db.trades.push(trade);
     return trade;
   });

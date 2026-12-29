@@ -183,12 +183,14 @@ export interface Trade {
   thesis: string;
   /** Intraday desk trades: who picked it, and Nifty's change (%) at that moment. Used to learn from results. */
   desk?: { by: "AI" | "Rules"; niftyPct: number | null; news?: boolean };
+  /** Research agent trades: sell at the close of this many trading days, counting the day it was bought. */
+  maxSessions?: number;
   signals: { technical: MetricRow[]; fundamental: MetricRow[]; moneyFlow: MetricRow[] };
   lastPrice: number | null;
   lastChecked: string | null;
   exit?: number;
   closedOn?: string;
-  exitReason?: "Target hit" | "Stop hit" | "Manual exit" | "Intraday close" | "Not filled" | "Cancelled";
+  exitReason?: "Target hit" | "Stop hit" | "Manual exit" | "Intraday close" | "Time up" | "Not filled" | "Cancelled";
 }
 
 export interface Review {
@@ -261,6 +263,48 @@ export interface Settings {
   researchAuto?: boolean;
   /** Also send fired alerts by email. Off unless you switch it on (needs keys in .env). */
   alertEmail?: boolean;
+}
+
+/** One setup followed on new days without trading it (see candleWatch.ts). */
+export interface WatchSignal {
+  ticker: string; pattern: string;
+  /** Day of the confirming close, where the count starts. */
+  date: string;
+  entry: number; stop: number; target: number;
+  status: "Open" | "Stop" | "Target" | "Time up"; days: number;
+  /** Result so far in R after charges, and how much better than any stock bought at the same close (before charges). */
+  r: number; extra: number | null;
+  /** 20 sessions have passed since, so every setup of that day has finished. */
+  full: boolean;
+}
+export interface CandleWatch { from: string; session: string; ranAt: string; stocks: number; signals: WatchSignal[] }
+
+export type TradeVerdict = "Still valid" | "Weaker" | "Broken";
+/** One open multi-day trade, checked against the reason it was taken. */
+export interface TradeCheck {
+  tradeId: string; ticker: string;
+  verdict: TradeVerdict;
+  /** From price rules in code. */
+  flags: string[];
+  /** The AI's reading of the original reason against the facts and news. Empty when it wasn't available. */
+  reasons: string[];
+  /** The strongest point against the trade. */
+  against: string;
+  watch: string;
+  facts: MetricRow[];
+  news: { title: string; url: string; source: string }[];
+}
+export interface MorningNote {
+  date: string; ranAt: string; by: string;
+  topCall: string;
+  points: string[];
+  /** Overnight markets and today's events: real data, no AI. */
+  markets: MetricRow[]; events: string[];
+  watch: { ticker: string; why: string }[];
+  checks: TradeCheck[];
+  headlines: { title: string; url: string; source: string }[];
+  /** Set when the AI part didn't finish, so the next check tries again. */
+  error?: string;
 }
 
 export interface Watchlist { id: string; name: string; tickers: string[] }

@@ -9,7 +9,7 @@ import { corporateActions, marketNews, stockNews, upcomingResults, type NewsItem
 const WAIT_MS = 8000;
 const soft = <T,>(p: Promise<T>, fallback: T) => Promise.race([p.catch(() => fallback), new Promise<T>((r) => setTimeout(() => r(fallback), WAIT_MS))]);
 /** Quote pages, price targets and forecasts are published every day and aren't news. */
-const FILLER = /price target|target price|share price (today|live|history)|stock price, news|price prediction|stock price today|live updates|market cap\b/i;
+const FILLER = /price target|target price|share price (today|live|history)|stock price, news|price prediction|stock price today|live updates|referral code|promo code|market cap\b/i;
 
 /** The last close before `today` (3:30 PM IST), as an ISO time. */
 export function lastClose(today: string): string {

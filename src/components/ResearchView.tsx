@@ -1,6 +1,7 @@
 "use client";
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
+import CandleWatchPanel from "@/components/CandleWatchPanel";
 import { MetricTable, Pill, Points, Spinner, api } from "@/components/ui";
 import { niceDate } from "@/lib/dates";
 import { fmt, rupees, tone } from "@/lib/format";
@@ -106,6 +107,7 @@ export default function ResearchView() {
           <p className="note">Follows every pick&apos;s plan on real prices whether or not you took it: buy at the next open, then stop, target or 20 sessions. 1R is the amount risked.</p>
         </section>
       )}
+      <CandleWatchPanel />
     </div>
   );
 }

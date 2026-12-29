@@ -1,4 +1,5 @@
 import { checkAlerts } from "./alerts";
+import { candleWatch } from "./candleWatch";
 import { istNow, isTradingDay } from "./dates";
 import { lastFinalSession } from "./historyStore";
 import { liquidUniverse, warmUniverse } from "./historyUniverse";
@@ -26,6 +27,7 @@ async function tick() {
       .then(async (r) => {
         console.log(`[paper-desk] history store updated: ${r.ok} of ${r.symbols} symbols${r.failed.length ? `, ${r.failed.length} failed` : ""}`);
         await checkAlerts().catch(say("alert check")); // setups are judged on the finished day
+        await candleWatch().catch(say("candle setup count")); // followed on paper only, never traded
         // Yahoo drops 5-minute prices after about 60 days, so save them daily for the intraday backtest.
         await updateIntradayAll(await liquidUniverse());
       })

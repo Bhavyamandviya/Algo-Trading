@@ -70,6 +70,8 @@ quote a book's success rate as if it were measured here. Charts are for levels, 
   (O'Neil, Minervini).
 - [references/indian-market.md](references/indian-market.md): sessions, circuits, MIS, charges and
   tax, F&O lots and expiries, settlement.
+- [references/video-lessons.md](references/video-lessons.md): what six YouTube lessons teach, and which of
+  their ideas held up on NSE prices.
 - [references/reading-a-backtest.md](references/reading-a-backtest.md): how the app's backtests work,
   their known biases, and what they can and can't show.
 

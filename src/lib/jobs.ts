@@ -4,6 +4,7 @@ import { istNow, isTradingDay, marketOpen } from "./dates";
 import { lastFinalSession } from "./historyStore";
 import { errMessage } from "./http";
 import { intradaySlots, runIntradayDesk } from "./intradayDesk";
+import { noteDue, runMorningNote } from "./morningNote";
 import { runResearch, savedRuns } from "./researchAgent";
 import { read, withLock } from "./store";
 import { updatePositions } from "./updatePositions";
@@ -27,12 +28,16 @@ export function waitForOpen(now: Date): number {
   return s >= from && s < to ? (to - s) * 1000 : 0;
 }
 
-/** Alerts, the intraday desk when it is due, then fills, stops and targets. Does nothing outside market hours. */
+/** Before the open: the morning note. In market hours: alerts, the intraday desk when it is due, then fills, stops and targets. */
 export async function marketCheck(): Promise<string[]> {
   const { day, mins } = clock();
   // After the close, keep checking until 4:30 PM so intraday trades close at the official closing
   // price once Yahoo posts it (usually a few minutes after 3:30). Re-running is harmless.
   const afterClose = mins >= 932 && mins < 990 && isTradingDay(day);
+  if (await noteDue().catch(() => false)) {
+    // Several checks can land before the open; the lock and noteDue keep it to one note.
+    try { return [await withLock("note", 200, async () => ((await noteDue()) ? `morning note: ${(await runMorningNote()).error ?? "ready"}` : "morning note: already done")) ?? "morning note: running elsewhere"]; } catch (e) { return [`Morning note failed: ${errMessage(e)}`]; }
+  }
   if (!marketOpen() && !afterClose) return ["Market closed: nothing to do."];
   const log: string[] = [];
   const attempt = async (what: string, f: () => Promise<string | null>) => {
