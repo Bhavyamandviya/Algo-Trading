@@ -2,11 +2,12 @@
 import { useCallback, useEffect, useState } from "react";
 import { Pill, Spinner, api } from "@/components/ui";
 import { niceDate } from "@/lib/dates";
+import { deskRows } from "@/lib/deskStats";
 import { fmt, rupees, tone } from "@/lib/format";
 import { pnl } from "@/lib/trades";
 import type { IntradayDay, Trade } from "@/lib/types";
 
-interface Data { today: IntradayDay | null; days: IntradayDay[]; settings: { intradayAuto: boolean; intradayRiskPct: number; intradayMax: number; capital: number } }
+interface Data { today: IntradayDay | null; days: IntradayDay[]; settings: { intradayAuto: boolean; intradayRiskPct: number; intradayMax: number; intradayPerDay: number; capital: number } }
 
 function status(t: Trade | undefined) {
   if (!t) return { label: "—", p: null as number | null };
@@ -54,6 +55,7 @@ export default function IntradayPanel() {
 
   const byId = new Map(trades.map((t) => [t.id, t]));
   const today = d.today;
+  const learned = deskRows(trades);
   const placed = today?.picks.filter((p) => p.tradeId) ?? [];
   const dayPl = placed.reduce((s, p) => s + (status(byId.get(p.tradeId!)).p ?? 0), 0);
   const history = d.days.filter((x) => x.date !== today?.date).slice(0, 5).map((x) => {
@@ -103,17 +105,33 @@ export default function IntradayPanel() {
         </>
       )}
 
+      {learned.length > 0 && (
+        <>
+          <p className="sub" style={{ marginTop: 14 }}>What closed intraday trades show</p>
+          <div className="tblwrap"><table>
+            <thead><tr><th>Trades</th><th className="v">Won</th><th className="v">Average result</th><th className="v">Net P&amp;L</th><th>Compared with the rest</th></tr></thead>
+            <tbody>{learned.map((r, i) => (
+              <tr key={r.label}><td>{r.label}</td><td className="v">{r.wins} of {r.n}</td><td className="v">{r.avgR!.toFixed(2)}R</td><td className={`v ${tone(r.net)}`}>{rupees(r.net)}</td>
+                <td>{i === 0 ? "—" : r.verdict === "too few" ? "Too few trades to tell" : r.verdict === "unclear" ? "No clear difference" : `Clearly ${r.verdict}`}</td></tr>
+            ))}</tbody>
+          </table></div>
+          <p className="note">After charges. R is the result divided by the planned risk. A row becomes a lesson for the desk only when it is clearly better or worse than the other trades, with at least 20 trades on each side over 5 or more days.</p>
+        </>
+      )}
+
       <div className="row" style={{ marginTop: 14 }}>
         <label className="row" style={{ gap: 6 }}><input type="checkbox" id="intraAuto" checked={d.settings.intradayAuto} onChange={(e) => save({ intradayAuto: e.target.checked })} /> Run by itself each trading day</label>
         <label htmlFor="intraRisk">Risk per intraday trade %</label>
         <input id="intraRisk" type="number" min={0.1} max={10} step={0.1} style={{ width: 70 }} defaultValue={d.settings.intradayRiskPct} onBlur={(e) => +e.target.value !== d.settings.intradayRiskPct && save({ intradayRiskPct: +e.target.value })} />
         <label htmlFor="intraMax">Max open at once</label>
-        <input id="intraMax" type="number" min={1} max={5} step={1} style={{ width: 60 }} defaultValue={d.settings.intradayMax} onBlur={(e) => +e.target.value !== d.settings.intradayMax && save({ intradayMax: +e.target.value })} />
+        <input id="intraMax" type="number" min={1} max={10} step={1} style={{ width: 60 }} defaultValue={d.settings.intradayMax} onBlur={(e) => +e.target.value !== d.settings.intradayMax && save({ intradayMax: +e.target.value })} />
+        <label htmlFor="intraDay">Max a day</label>
+        <input id="intraDay" type="number" min={1} max={50} step={1} style={{ width: 60 }} defaultValue={d.settings.intradayPerDay} onBlur={(e) => +e.target.value !== d.settings.intradayPerDay && save({ intradayPerDay: +e.target.value })} />
       </div>
       <p className="note">
         Screens the whole NSE market (about 2,450 stocks) and scans the 30 strongest movers plus your watchlist, Sunday prep&apos;s intraday picks and 12 liquid Nifty stocks on Yahoo&apos;s free 5-minute prices (a few minutes behind the exchange).
-        It takes up to twice &ldquo;max open at once&rdquo; trades a day, and stops for the day once intraday losses reach 3× the per-trade risk.
-        Picks use the opening range, VWAP, pivots and the previous day&apos;s levels, and are checked against your lessons.
+        It takes up to &ldquo;max a day&rdquo; trades, and stops for the day once intraday losses reach 3× the per-trade risk.
+        Picks use the opening range, VWAP, pivots and the previous day&apos;s levels, are checked against your lessons, and take in each stock&apos;s headlines since the last close. A trade must be able to make at least ₹500 after charges at its target; that is what it aims for, not what it is sure to earn.
         Orders fill only if price reaches the entry, and close at the stop, the target, or the day&apos;s last price. It picks at most one stock per sector (and none from a sector you already hold), so trades don&apos;t all move together. It places no new longs while Nifty is down more than 0.5%. Intraday risk is separate from your swing-trade risk;
         one position never uses more than half your capital.
       </p>

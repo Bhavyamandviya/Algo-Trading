@@ -9,8 +9,8 @@ export const maxDuration = 300;
 export async function GET() {
   const db = await read();
   const days = Object.values(db.intraday).sort((a, b) => b.date.localeCompare(a.date)).slice(0, 10);
-  const { intradayAuto, intradayRiskPct, intradayMax, capital } = db.settings;
-  return ok({ today: db.intraday[todayIST()] ?? null, days, settings: { intradayAuto, intradayRiskPct, intradayMax, capital } });
+  const { intradayAuto, intradayRiskPct, intradayMax, intradayPerDay, capital } = db.settings;
+  return ok({ today: db.intraday[todayIST()] ?? null, days, settings: { intradayAuto, intradayRiskPct, intradayMax, intradayPerDay, capital } });
 }
 
 /** Run today's scan now (again, if it already ran) and place the paper orders. */

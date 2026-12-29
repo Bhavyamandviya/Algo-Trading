@@ -181,6 +181,8 @@ export interface Trade {
   bias: string;
   scores: Analysis["scores"];
   thesis: string;
+  /** Intraday desk trades: who picked it, and Nifty's change (%) at that moment. Used to learn from results. */
+  desk?: { by: "AI" | "Rules"; niftyPct: number | null; news?: boolean };
   signals: { technical: MetricRow[]; fundamental: MetricRow[]; moneyFlow: MetricRow[] };
   lastPrice: number | null;
   lastChecked: string | null;
@@ -235,6 +237,8 @@ export interface Lesson {
   /** record: worked out from your trades; review: a weekly review rule; you: added by you; book: built-in rule from trading books */
   source: "record" | "review" | "you" | "book";
   week?: string;
+  /** Win-rate lessons only: how many closed trades it is based on. */
+  basedOn?: number;
   createdOn: string;
   active: boolean;
 }
@@ -247,8 +251,10 @@ export interface Settings {
   intradayAuto: boolean;
   /** Risk per intraday trade, % of capital (separate from swing trades). */
   intradayRiskPct: number;
-  /** Most intraday trades open (or waiting to fill) at once; up to twice this many a day. */
+  /** Most intraday trades open (or waiting to fill) at once. */
   intradayMax: number;
+  /** Most intraday trades in one day. */
+  intradayPerDay: number;
   /** Your income-tax slab, % (intraday profit is taxed as business income at this rate). */
   taxSlabPct: number;
   /** Place paper orders for the research agent's picks by itself. Off unless you switch it on. */

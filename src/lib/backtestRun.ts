@@ -4,7 +4,7 @@ import { roundTripCharges } from "./charges";
 import { fillOpeningVolume, history } from "./market";
 import { readStored } from "./historyStore";
 import { readIntraday, updateIntradayAll } from "./intradayStore";
-import { NIFTY_LONG_LIMIT, buildScan, rulePicks, sessionFraction, validate } from "./intradayDesk";
+import { MIN_NET_TARGET, NIFTY_LONG_LIMIT, buildScan, rulePicks, sessionFraction, validate } from "./intradayDesk";
 import { industries } from "./nse";
 import { kvGet, kvSet, read } from "./store";
 import { istStamp } from "./trades";
@@ -111,7 +111,7 @@ const SLIP = 0.0005;
 const hhmm = (m: number) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
 
 /** One day of the desk. Scans at 9:35 and every 20 minutes to 2:15 PM; a scan at T sees only bars finished by T and fills at the bar that opens at T. */
-export function replayDay(date: string, data: DayData[], nifty: { day: Candle[]; prevClose: number } | null, sector: Record<string, string>, capital: number, riskPct: number, max: number, v: IntradayVariant): BtTrade[] {
+export function replayDay(date: string, data: DayData[], nifty: { day: Candle[]; prevClose: number } | null, sector: Record<string, string>, capital: number, riskPct: number, max: number, perDay: number, v: IntradayVariant): BtTrade[] {
   const trades: (BtTrade & { sector: string })[] = [];
   const riskRs = (capital * riskPct) / 100;
   for (let m = 575; m < 870; m += 20) {
@@ -119,7 +119,7 @@ export function replayDay(date: string, data: DayData[], nifty: { day: Candle[];
     if (v.lastEntry && t >= v.lastEntry) break;
     const over = trades.filter((x) => x.exitTime! <= t), live = trades.length - over.length;
     if (-over.reduce((s, x) => s + x.net, 0) >= riskRs * 3) break; // the desk's daily loss limit
-    const free = Math.min(max - live, max * 2 - trades.length);
+    const free = Math.min(max - live, perDay - trades.length);
     if (free <= 0) continue;
     const upto = (bars: Candle[]) => { let n = 0; while (n < bars.length && bars[n].time! < t) n++; return n; };
     // Whole-market screen, as in universe.ts topMovers().
@@ -154,6 +154,7 @@ export function replayDay(date: string, data: DayData[], nifty: { day: Candle[];
       const qty = Math.max(1, Math.min(Math.floor(riskRs / Math.abs(p.entry - p.stop)), Math.floor((capital * 0.5) / p.entry)));
       const charge = (exit: number) => roundTripCharges((long ? entry : exit) * qty, (long ? exit : entry) * qty, true).total;
       if (charge(p.target) > Math.abs(p.target - p.entry) * qty * 0.25) continue;
+      if (Math.abs(p.target - p.entry) * qty - charge(p.target) < MIN_NET_TARGET) continue;
       const x = intradayExit(d.day, i, long, p.stop, p.target);
       const exit = x.price * (long ? 1 - SLIP : 1 + SLIP), cost = charge(exit);
       const net = (long ? exit - entry : entry - exit) * qty - cost;
@@ -199,11 +200,11 @@ async function runIntraday(job: Job): Promise<BacktestResult> {
   const sessions = [...byDate].filter(([, l]) => l.length >= used * 0.5).map(([d]) => d).sort();
   if (sessions.length < 5) throw new Error("Fewer than 5 sessions of 5-minute prices are available, too few to test.");
   const sector = await industries().catch(() => ({}));
-  const { capital, intradayRiskPct = 0.5, intradayMax = 3 } = db.settings;
+  const { capital, intradayRiskPct = 0.5, intradayMax = 3, intradayPerDay = 50 } = db.settings;
   const results: { v: IntradayVariant; trades: BtTrade[] }[] = VARIANTS.map((v) => ({ v, trades: [] }));
   for (const [k, d] of sessions.entries()) {
     job.step = `Replaying ${d} (${k + 1} of ${sessions.length})…`;
-    for (const r of results) { r.trades.push(...replayDay(d, byDate.get(d)!, nifty.get(d) ?? null, sector, capital, intradayRiskPct, intradayMax, r.v)); await pause(); }
+    for (const r of results) { r.trades.push(...replayDay(d, byDate.get(d)!, nifty.get(d) ?? null, sector, capital, intradayRiskPct, intradayMax, intradayPerDay, r.v)); await pause(); }
   }
   const main = results[0].trades;
   let value = capital;
@@ -211,10 +212,11 @@ async function runIntraday(job: Job): Promise<BacktestResult> {
   const by = (label: string, f: (t: BtTrade) => boolean) => row(label, main.filter(f), "day");
   return {
     kind: "intraday", ranAt: istStamp(), from: sessions[0], to: sessions.at(-1)!, stocks: used, sessions: sessions.length, capital,
-    settings: [`₹${capital.toLocaleString("en-IN")} account, ${intradayRiskPct}% risked per trade, at most ${intradayMax} open and ${intradayMax * 2} a day`, "Same screen, filters, stop (0.35× ATR), target (2× risk) and limits as the live desk", "Scans at 9:35 AM and every 20 minutes to 2:15 PM; anything open closes at the end of the day", `Real intraday charges plus ${SLIP * 100}% slippage each way`],
+    settings: [`₹${capital.toLocaleString("en-IN")} account, ${intradayRiskPct}% risked per trade, at most ${intradayMax} open and ${intradayPerDay} a day`, "Same screen, filters, stop (0.35× ATR), target (2× risk) and limits as the live desk", "Scans at 9:35 AM and every 20 minutes to 2:15 PM; anything open closes at the end of the day", `Real intraday charges plus ${SLIP * 100}% slippage each way`],
     notes: [
       "This tests the desk's written opening-range + VWAP rule. The live desk lets the AI choose from the same shortlist, and an AI's past choices can't be replayed fairly, so live results will differ.",
       `Yahoo only offers about 60 days of 5-minute prices, so this covers just ${sessions.length} sessions. The app now saves them, so the test gets longer over time. Treat differences between rules as hints, not proof.`,
+      "The live desk also reads each stock's latest headlines, which can't be replayed here.",
       "The live desk also makes one opening scan at 9:15 AM, which is not part of this test.",
       "Only stocks that are liquid today are included, and sectors come from NSE's list instead of Yahoo's.",
       ...(failed.length ? [`5-minute prices couldn't be updated for ${failed.length} stocks.`] : []),

@@ -28,7 +28,7 @@ export interface DB {
 }
 
 const FILE = path.join(process.cwd(), "data", "paper-desk.json");
-const EMPTY: DB = { trades: [], reviews: {}, prep: {}, settings: { capital: 100000, riskPct: 1, watchlist: [], intradayAuto: true, intradayRiskPct: 0.5, intradayMax: 3, taxSlabPct: 30 }, lessons: [], intraday: {}, watchlists: [], alerts: [] };
+const EMPTY: DB = { trades: [], reviews: {}, prep: {}, settings: { capital: 100000, riskPct: 1, watchlist: [], intradayAuto: true, intradayRiskPct: 0.5, intradayMax: 3, intradayPerDay: 50, taxSlabPct: 30 }, lessons: [], intraday: {}, watchlists: [], alerts: [] };
 const KEY = "paper-desk:db", VER = "paper-desk:db:version";
 
 const normalise = (raw: Partial<DB>): DB => ({ ...EMPTY, ...raw, settings: { ...EMPTY.settings, ...raw.settings }, lessons: raw.lessons ?? [], intraday: raw.intraday ?? {}, watchlists: raw.watchlists ?? [], alerts: raw.alerts ?? [] });

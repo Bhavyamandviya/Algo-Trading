@@ -15,7 +15,7 @@ const pct = (n: number, d: number) => `${n} of ${d}`;
 
 export function recordLessons(trades: Trade[], riskPct: number): Lesson[] {
   const out: Lesson[] = [];
-  const add = (id: string, text: string) => out.push({ id: `record:${id}`, text, source: "record", createdOn: "", active: true });
+  const add = (id: string, text: string, basedOn?: number) => out.push({ id: `record:${id}`, text, source: "record", ...(basedOn != null && { basedOn }), createdOn: "", active: true });
   const closed = trades.filter((t) => t.status === "closed").sort((a, b) => (a.closedOn ?? "").localeCompare(b.closedOn ?? ""));
 
   // Signals that did clearly worse or better than your trades overall (at least 3 closed trades,
@@ -25,8 +25,8 @@ export function recordLessons(trades: Trade[], riskPct: number): Lesson[] {
   const money = (v: number) => `${v < 0 ? "−" : ""}₹${Math.abs(Math.round(v)).toLocaleString("en-IN")}`;
   for (const r of factorRows(trades)) {
     if (r.n < 3 || r.rate == null || r.n === closed.length) continue;
-    if (r.rate <= 40 && r.rate <= overall - 20) add(`weak:${r.label}`, `Your trades with "${r.label}" have won only ${pct(r.wins, r.n)} (${money(r.pl)}), well below your overall ${Math.round(overall)}%. Be stricter before taking another one.`);
-    else if (r.rate >= 60 && r.rate >= overall + 20) add(`strong:${r.label}`, `Your trades with "${r.label}" have won ${pct(r.wins, r.n)} (${money(r.pl)}), well above your overall ${Math.round(overall)}%. Favour this signal.`);
+    if (r.rate <= 40 && r.rate <= overall - 20) add(`weak:${r.label}`, `Your trades with "${r.label}" have won only ${pct(r.wins, r.n)} (${money(r.pl)}), well below your overall ${Math.round(overall)}%. Be stricter before taking another one.`, r.n);
+    else if (r.rate >= 60 && r.rate >= overall + 20) add(`strong:${r.label}`, `Your trades with "${r.label}" have won ${pct(r.wins, r.n)} (${money(r.pl)}), well above your overall ${Math.round(overall)}%. Favour this signal.`, r.n);
   }
 
   // Stops hit very quickly usually mean the stop sat inside the stock's normal daily noise.
@@ -51,7 +51,7 @@ export function recordLessons(trades: Trade[], riskPct: number): Lesson[] {
   if (closed.length >= 5) {
     const wins = closed.filter((t) => (pnl(t, t.exit) ?? 0) > 0).length;
     const avgR = rs.reduce((a, b) => a + b, 0) / (rs.length || 1);
-    if (avgR < 0) add("edge", `Overall ${pct(wins, closed.length)} closed trades won and the average result is ${avgR.toFixed(2)}R. Take fewer trades and only the setups that match your strong signals.`);
+    if (avgR < 0) add("edge", `Overall ${pct(wins, closed.length)} closed trades won and the average result is ${avgR.toFixed(2)}R. Take fewer trades and only the setups that match your strong signals.`, closed.length);
   }
 
   // Charges eating the edge.
@@ -69,6 +69,13 @@ export function recordLessons(trades: Trade[], riskPct: number): Lesson[] {
 export function activeLessons(stored: Lesson[], trades: Trade[], riskPct: number): Lesson[] {
   return [...recordLessons(trades, riskPct), ...BOOK_LESSONS, ...stored.filter((l) => l.active)];
 }
+
+/**
+ * Lessons without the win-rate ones that rest on too few trades. On 29 Dec 2026 "Short trades have won
+ * only 0 of 6" made the intraday desk's AI rule out every short: 6 trades can't show that.
+ */
+export const MIN_LESSON_TRADES = 20;
+export const provenLessons = (lessons: Lesson[]) => lessons.filter((l) => l.basedOn == null || l.basedOn >= MIN_LESSON_TRADES);
 
 /** Text block for AI prompts. Empty when there's nothing learned yet. */
 export function lessonsPrompt(lessons: Lesson[]): string {
