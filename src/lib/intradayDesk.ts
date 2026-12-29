@@ -114,6 +114,31 @@ export function validate(p: { side: string; entry: number; stop: number; target:
   return null;
 }
 
+/** No new longs while Nifty 50 is down more than this (%). */
+export const NIFTY_LONG_LIMIT = -0.5;
+
+/**
+ * Nifty's change today, or null without today's bars or an earlier close. Measured from the official
+ * daily close, as in the backtest: the last 5-minute bar can be 0.2% away from it (24 Dec 2026).
+ */
+export function niftyToday(bars: Candle[], daily: Candle[], today: string): { last: number; pct: number; openPct: number } | null {
+  const day = bars.filter((b) => b.date === today), before = (l: Candle[]) => l.filter((b) => b.date < today).at(-1);
+  const d = before(daily), m = before(bars);
+  const prev = (d && (!m || d.date >= m.date) ? d : m)?.close; // the 5-minute close only if the daily one is missing or older
+  if (!day.length || !prev) return null;
+  const last = day.at(-1)!.close;
+  return { last, pct: (last / prev - 1) * 100, openPct: (day[0].open / prev - 1) * 100 };
+}
+
+/**
+ * The user's rule from 29 Dec 2026. On 40 sessions (28 Oct to 24 Dec 2026) it cut the replayed loss
+ * from about ₹12,900 to ₹6,800, but the ranges overlap, so it is a hint and not proof. Kept out of
+ * validate() so the backtest can still compare the desk with and without it.
+ */
+export function niftyBlocks(side: "Long" | "Short", niftyPct: number | null): string | null {
+  return side === "Long" && niftyPct != null && niftyPct < NIFTY_LONG_LIMIT ? `no new longs while Nifty is down more than ${-NIFTY_LONG_LIMIT}% (now ${niftyPct.toFixed(2)}%)` : null;
+}
+
 /** Rule-based fallback: opening-range breakout in the direction of VWAP, 2:1 reward. */
 export function rulePicks(scans: Scan[]): z.infer<typeof PickSchema>["picks"] {
   return scans.flatMap((s) => {
@@ -192,11 +217,15 @@ async function run(force: boolean): Promise<IntradayDay> {
   let raw: z.infer<typeof PickSchema>["picks"] = [];
   let note = "";
   let by = "Rules: opening-range breakout with VWAP";
+  // 7 days, so there is always an earlier close to compare with, also on Mondays and after holidays.
+  const niftyBars = () => intradayBars("^NSEI", 7), niftyDaily = () => history("^NSEI", 15), none = () => [] as Candle[];
+  const nifty = niftyToday(...(await Promise.all([niftyBars().catch(niftyBars).catch(none), niftyDaily().catch(niftyDaily).catch(none)])), today);
+  if (!nifty) marketNote += "Nifty prices unavailable, so the weak-Nifty rule for longs could not be checked. ";
+  const weak = !!niftyBlocks("Long", nifty?.pct ?? null);
+  if (weak) marketNote += `Nifty is down ${Math.abs(nifty!.pct).toFixed(2)}%, so no new longs in this scan. `;
   if (shortlist.length) {
     try {
-      const nifty = await intradayBars("^NSEI", 2).catch(() => [] as Candle[]);
-      const nd = nifty.filter((b) => b.date === today), np = nifty.filter((b) => b.date < today).at(-1);
-      const market = nd.length && np ? `Nifty 50 at ${r2(nd.at(-1)!.close)} (${(((nd.at(-1)!.close - np.close) / np.close) * 100).toFixed(2)}% today, opened ${(((nd[0].open - np.close) / np.close) * 100).toFixed(2)}%).` : "Nifty data unavailable.";
+      const market = nifty ? `Nifty 50 at ${r2(nifty.last)} (${nifty.pct.toFixed(2)}% today, opened ${nifty.openPct.toFixed(2)}%).${weak ? ` Nifty is down more than ${-NIFTY_LONG_LIMIT}%, so LONGS ARE NOT ALLOWED in this scan: pick shorts only, or nothing.` : ""}` : "Nifty data unavailable.";
       const r = await research(PickSchema, `Today is ${today}, time ${now.slice(11)} IST. You are picking INTRADAY paper trades in NSE cash stocks for a learner (educational, not advice). ${market}
 Real data now (5-minute and daily candles):
 ${shortlist.map((s) => `- ${s.ticker} [${sectorOf.get(s.ticker) || "sector unknown"}]: ${s.summary}`).join("\n")}
@@ -227,7 +256,7 @@ Return JSON: {"note":"one or two sentences on today's market and why you picked 
     const pick: IntradayPick = { ticker, side, entry: r2(p.entry), stop: r2(p.stop), target: r2(p.target), rationale: p.rationale };
     const why = !s ? "not in today's scanned list" : busy.has(ticker) ? "already holding it, or already traded it today"
       : sectorOf.get(ticker) && usedSectors.has(sectorOf.get(ticker)!) ? `one stock per sector: already have ${usedSectors.get(sectorOf.get(ticker)!)} in ${sectorOf.get(ticker)}`
-      : validate(p, s, now.slice(11));
+      : niftyBlocks(side, nifty?.pct ?? null) ?? validate(p, s, now.slice(11));
     if (why) { picks.push({ ...pick, skipped: why }); continue; }
     // Size by intraday risk, and never more than half the capital in one intraday position.
     const qty = Math.max(1, Math.min(Math.floor(riskRs / Math.abs(pick.entry - pick.stop)), Math.floor((cap * 0.5) / pick.entry)));

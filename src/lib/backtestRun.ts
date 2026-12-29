@@ -4,7 +4,7 @@ import { roundTripCharges } from "./charges";
 import { fillOpeningVolume, history } from "./market";
 import { readStored } from "./historyStore";
 import { readIntraday, updateIntradayAll } from "./intradayStore";
-import { buildScan, rulePicks, sessionFraction, validate } from "./intradayDesk";
+import { NIFTY_LONG_LIMIT, buildScan, rulePicks, sessionFraction, validate } from "./intradayDesk";
 import { industries } from "./nse";
 import { kvGet, kvSet, read } from "./store";
 import { istStamp } from "./trades";
@@ -101,11 +101,10 @@ async function runSwing(job: Job, marketFilter: boolean): Promise<BacktestResult
 interface DayData { ticker: string; day: Candle[]; prev: Candle[]; prevClose: number; avgVol: number; cum: number[] }
 export interface IntradayVariant { label: string; niftyLongLimit?: number; lastEntry?: string; stopAtr?: number }
 const VARIANTS: IntradayVariant[] = [
-  { label: "Desk rules as they are" },
-  { label: "No new longs when Nifty is down over 0.5%", niftyLongLimit: -0.5 },
-  { label: "No new entries after 1:30 PM", lastEntry: "13:30" },
-  { label: "Both", niftyLongLimit: -0.5, lastEntry: "13:30" },
-  { label: "Wider stop: 0.7× ATR, target still 2× the risk", stopAtr: 0.7 },
+  { label: "Desk rules as they are", niftyLongLimit: NIFTY_LONG_LIMIT },
+  { label: "Without the rule against longs when Nifty is down over 0.5%" },
+  { label: "No new entries after 1:30 PM", niftyLongLimit: NIFTY_LONG_LIMIT, lastEntry: "13:30" },
+  { label: "Wider stop: 0.7× ATR, target still 2× the risk", niftyLongLimit: NIFTY_LONG_LIMIT, stopAtr: 0.7 },
 ];
 const LIQUID = ["RELIANCE", "HDFCBANK", "ICICIBANK", "INFY", "TCS", "SBIN", "AXISBANK", "BHARTIARTL", "LT", "TATASTEEL", "BAJFINANCE", "M&M"];
 const SLIP = 0.0005;

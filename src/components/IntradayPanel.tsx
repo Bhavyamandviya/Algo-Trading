@@ -114,7 +114,7 @@ export default function IntradayPanel() {
         Screens the whole NSE market (about 2,450 stocks) and scans the 30 strongest movers plus your watchlist, Sunday prep&apos;s intraday picks and 12 liquid Nifty stocks on Yahoo&apos;s free 5-minute prices (a few minutes behind the exchange).
         It takes up to twice &ldquo;max open at once&rdquo; trades a day, and stops for the day once intraday losses reach 3× the per-trade risk.
         Picks use the opening range, VWAP, pivots and the previous day&apos;s levels, and are checked against your lessons.
-        Orders fill only if price reaches the entry, and close at the stop, the target, or the day&apos;s last price. It picks at most one stock per sector (and none from a sector you already hold), so trades don&apos;t all move together. Intraday risk is separate from your swing-trade risk;
+        Orders fill only if price reaches the entry, and close at the stop, the target, or the day&apos;s last price. It picks at most one stock per sector (and none from a sector you already hold), so trades don&apos;t all move together. It places no new longs while Nifty is down more than 0.5%. Intraday risk is separate from your swing-trade risk;
         one position never uses more than half your capital.
       </p>
     </section>
