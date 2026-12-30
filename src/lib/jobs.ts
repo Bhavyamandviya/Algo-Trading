@@ -1,6 +1,7 @@
 import "server-only";
 import { checkAlerts } from "./alerts";
 import { istNow, isTradingDay, marketOpen } from "./dates";
+import { updateFno } from "./fnoDesk";
 import { lastFinalSession } from "./historyStore";
 import { errMessage } from "./http";
 import { intradaySlots, runIntradayDesk } from "./intradayDesk";
@@ -81,12 +82,19 @@ export async function researchJob(): Promise<string> {
   return r ? `research agent: ${r.picks.length} picks from ${r.screened} stocks (${r.by})` : "research agent: already done, or running elsewhere";
 }
 
-/** Vercel's evening run: a last price check on final prices, setup alerts, then research. */
+/** Check F&O paper trades you placed against NSE's evening file. It never opens a trade. */
+export async function fnoJob(): Promise<string> {
+  const r = await updateFno();
+  return `F&O paper trades: ${r.error ?? (r.changed.join(", ") || (r.sessions.length ? `checked to ${r.sessions[r.sessions.length - 1]}` : "nothing new"))}`;
+}
+
+/** Vercel's evening run: a last price check on final prices, setup alerts, F&O paper trades, then research. */
 export async function eveningCheck(): Promise<string[]> {
   const log: string[] = [];
   for (const [what, f] of [
     ["Price check", async () => { const r = await updatePositions(); return `price check: ${r.updated} checked, ${r.closed} closed, ${r.expired} expired`; }],
     ["Alert check", async () => `alerts fired: ${(await checkAlerts()).fired.length}`],
+    ["F&O paper trades", fnoJob],
     ["Research agent", researchJob],
   ] as [string, () => Promise<string>][]) {
     try { log.push(await f()); } catch (e) { log.push(`${what} failed: ${errMessage(e)}`); }

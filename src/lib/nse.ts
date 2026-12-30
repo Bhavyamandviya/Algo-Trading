@@ -4,6 +4,7 @@ import path from "path";
 import { DATA_DIR } from "./paths";
 import { inflateRawSync } from "zlib";
 import { addDays, isTradingDay, istNow, todayIST } from "./dates";
+import type { FnoDay, OptType } from "./fno";
 import type { DeliveryInfo, FnoInfo, MetricRow } from "./types";
 
 /**
@@ -143,6 +144,55 @@ export async function fnoAll(): Promise<Record<string, FnoInfo> | null> {
   return null;
 }
 export const fnoFor = async (ticker: string): Promise<FnoInfo | null> => (await fnoAll())?.[ticker] ?? null;
+
+/* ---------- F&O contracts, for paper trading ---------- */
+
+type PackedDay = { date: string; symbols: Record<string, { index: boolean; spot: number; rows: [exp: string, strike: number, opt: OptType, open: number, high: number, low: number, close: number, settle: number, trades: number, lot: number][] }> };
+
+/** Every option expiring within about three months, with the day's real prices. Rows are stored as lists to keep the file small. */
+export function parseContracts(csv: string): PackedDay {
+  const lines = csv.split(/\r?\n/);
+  const head = lines[0].split(",");
+  const at = (n: string) => { const i = head.indexOf(n); if (i < 0) throw new Error(`NSE's F&O file changed: no ${n} column.`); return i; };
+  const c = { type: at("FinInstrmTp"), sym: at("TckrSymb"), exp: at("FininstrmActlXpryDt"), strike: at("StrkPric"), opt: at("OptnTp"), open: at("OpnPric"), high: at("HghPric"), low: at("LwPric"), close: at("ClsPric"), settle: at("SttlmPric"), spot: at("UndrlygPric"), trades: at("TtlNbOfTxsExctd"), lot: at("NewBrdLotQty"), date: at("TradDt") };
+  const out: PackedDay = { date: "", symbols: {} };
+  let until = "";
+  for (const l of lines.slice(1)) {
+    const v = l.split(",");
+    if (v.length < head.length - 6) continue;
+    if (!out.date) { out.date = v[c.date]; until = addDays(out.date, 100); }
+    if (!v[c.type].endsWith("O") || v[c.exp] > until) continue;
+    const s = (out.symbols[v[c.sym]] ??= { index: v[c.type] === "IDO", spot: +v[c.spot], rows: [] });
+    s.rows.push([v[c.exp], +v[c.strike], v[c.opt] as OptType, +v[c.open], +v[c.high], +v[c.low], +v[c.close], +v[c.settle], +v[c.trades], +v[c.lot]]);
+  }
+  if (!out.date) throw new Error("NSE's F&O file is empty.");
+  return out;
+}
+
+export const unpackDay = (p: PackedDay): FnoDay => ({
+  date: p.date,
+  symbols: Object.fromEntries(Object.entries(p.symbols).map(([k, s]) => [k, { index: s.index, spot: s.spot, rows: s.rows.map(([exp, strike, opt, open, high, low, close, settle, trades, lot]) => ({ exp, strike, opt, open, high, low, close, settle, trades, lot })) }])),
+});
+
+let lastDay: FnoDay | null = null; // one day in memory is enough; the rest stay on disk
+
+/** Option prices for one session. Null when NSE has no file for it: a holiday, or not published yet. */
+export async function contractsOn(d: string): Promise<FnoDay | null> {
+  if (lastDay?.date === d) return lastDay;
+  const key = `contracts-${d}`;
+  const p = await daily(key, `${HOST}/content/fo/BhavCopy_NSE_FO_0_0_0_${d.replace(/-/g, "")}_F_0000.csv.zip`, (b) => parseContracts(unzipFirst(b)));
+  mem.delete(key);
+  if (!p) return null;
+  const day = unpackDay(p);
+  if (!lastDay || day.date > lastDay.date) lastDay = day;
+  return day;
+}
+
+/** The newest published session. */
+export async function latestContracts(): Promise<FnoDay | null> {
+  for (const d of recentSessions(6)) { const r = await contractsOn(d); if (r) return r; }
+  return null;
+}
 
 /* ---------- delivery ---------- */
 

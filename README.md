@@ -23,6 +23,7 @@ With a Groww Trading API subscription, the app adds:
 
 - **Live NSE quote:** price, VWAP, circuit limits and the top-5 order book.
 - **5-minute chart:** VWAP and the opening range drawn on it.
+- **F&O paper trades:** bought options and two-option spreads only, placed by you, with their own ₹1 lakh and record. Prices come from NSE's end-of-day file, so fills, stops and targets show up in the evening. At most ₹2,000 can be lost per trade and per day. No futures, no real orders.
 - **Minute-accurate position checks:** stops and targets are checked against 5-minute bars, and intraday trades close at the end of the session.
 
 It uses only Groww's read-only market-data endpoints (`/v1/live-data/quote`, `/v1/live-data/ltp`, `/v1/historical/candles`). `src/lib/groww.ts` blocks every other path, so no order can ever be placed.
@@ -97,6 +98,6 @@ Good to know:
 
 ```
 src/lib/        market data, indicators, Claude research, storage, trade rules
-src/app/api/    route handlers: analyse, trades, positions/update, reviews, prep, settings, indices
+src/app/api/    route handlers: analyse, trades, fno, positions/update, reviews, prep, settings, indices
 src/components/ the four views, candlestick chart, shared UI
 ```

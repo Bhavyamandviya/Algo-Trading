@@ -4,7 +4,7 @@ import { istNow, isTradingDay } from "./dates";
 import { lastFinalSession } from "./historyStore";
 import { liquidUniverse, warmUniverse } from "./historyUniverse";
 import { updateIntradayAll } from "./intradayStore";
-import { marketCheck, researchDue, researchJob } from "./jobs";
+import { fnoJob, marketCheck, researchDue, researchJob } from "./jobs";
 
 /**
  * While the app is running on your computer, do its automatic work (see jobs.ts) every 2 minutes, so
@@ -12,7 +12,7 @@ import { marketCheck, researchDue, researchJob } from "./jobs";
  * there and the schedule in vercel.json calls /api/cron instead.
  */
 const EVERY_MS = 2 * 60e3;
-const g = globalThis as unknown as { __paperDeskTimer?: ReturnType<typeof setInterval>; __pdHistWarmDay?: string; __pdResearchTry?: { session: string; at: number; n: number } };
+const g = globalThis as unknown as { __paperDeskTimer?: ReturnType<typeof setInterval>; __pdHistWarmDay?: string; __pdFnoAt?: number; __pdResearchTry?: { session: string; at: number; n: number } };
 const say = (what: string) => (e: unknown) => console.error(`[paper-desk] ${what} failed:`, e instanceof Error ? e.message : e);
 
 async function tick() {
@@ -32,6 +32,11 @@ async function tick() {
         await updateIntradayAll(await liquidUniverse());
       })
       .catch((e) => console.error("[paper-desk] history store update failed:", e instanceof Error ? e.message : e));
+  }
+  // F&O paper trades: NSE posts the day's prices in the evening, so look every 20 minutes outside market hours.
+  if ((mins >= 1020 || mins < 540 || !isTradingDay(day)) && Date.now() - (g.__pdFnoAt ?? 0) > 20 * 60e3) {
+    g.__pdFnoAt = Date.now();
+    fnoJob().then((s) => { if (!s.endsWith("nothing new")) console.log(`[paper-desk] ${s}`); }).catch(say("F&O paper trades"));
   }
   // Research agent, up to 3 tries an hour apart.
   if (await researchDue().catch(() => false)) {

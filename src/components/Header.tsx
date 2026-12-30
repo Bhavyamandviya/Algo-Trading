@@ -12,6 +12,7 @@ const TABS = [
   { href: "/", label: "Analyse" },
   { href: "/research", label: "Research" },
   { href: "/positions", label: "Positions" },
+  { href: "/fno", label: "F&O" },
   { href: "/watchlists", label: "Watchlists & alerts" },
   { href: "/backtest", label: "Backtest" },
   { href: "/review", label: "Weekly review" },
