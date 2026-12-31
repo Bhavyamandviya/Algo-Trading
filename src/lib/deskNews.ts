@@ -1,6 +1,6 @@
 import "server-only";
 import { addDays, isTradingDay } from "./dates";
-import { corporateActions, marketNews, stockNews, upcomingResults, type NewsItem } from "./feeds";
+import { balanced, corporateActions, marketNews, stockNews, upcomingResults, type NewsItem } from "./feeds";
 
 /**
  * News for the intraday desk: headlines since the last market close, plus results and ex-dates due
@@ -22,7 +22,7 @@ export const fresh = (items: NewsItem[], since: string, n: number) => items.filt
 export async function deskNews(stocks: { ticker: string; name: string }[], today: string): Promise<{ market: string[]; byStock: Map<string, string[]> }> {
   const since = lastClose(today);
   const [market, results, actions, news] = await Promise.all([
-    soft(marketNews().then((r) => fresh(r.items, since, 8).map((n) => n.title)), []),
+    soft(marketNews().then((r) => balanced(fresh(r.items, since, 200), 16).map((n) => `${n.topic}: ${n.title}`)), []),
     soft(upcomingResults(), []),
     soft(corporateActions(30), []),
     Promise.all(stocks.map((s) => soft(stockNews(s.ticker, s.name || s.ticker, 5, 20).then((l) => fresh(l, since, 3)), [] as NewsItem[]))),

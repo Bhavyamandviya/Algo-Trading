@@ -1,7 +1,7 @@
 import "server-only";
 import { z } from "zod";
 import { canSearchWeb, research } from "./ai";
-import { corporateActions, marketNews, stockNews, upcomingResults } from "./feeds";
+import { balanced, corporateActions, marketNews, stockNews, upcomingResults } from "./feeds";
 import { addDays, todayIST } from "./dates";
 import { snapshot, techScore } from "./indicators";
 import { fundamentals, history } from "./market";
@@ -31,8 +31,8 @@ export async function discover(weekStart: string, watchlist: string[], findNew: 
   const [news, results] = await Promise.all([marketNews().catch(() => ({ items: [] })), upcomingResults().catch(() => [])]);
   const prompt = `Today is ${todayIST()} (IST). ${canSearchWeb() ? "Search the web for" : "Using the data below and your general knowledge (no browsing), give"} the Indian stock market outlook for the week ${weekStart} to ${weekEnd}: key events (RBI, economic data, F&O expiry, global cues, FII flows) and the main companies announcing quarterly results or with major news that week.
 Results board meetings announced on BSE for that week: ${results.filter((r) => r.date >= weekStart && r.date <= weekEnd).map((r) => `${r.symbol} ${r.date}`).join(", ") || "none listed"}.
-Latest market headlines (ET, Moneycontrol, Google News):
-${news.items.slice(0, 25).map((n) => `- ${n.title}`).join("\n") || "(none)"}
+Latest market headlines:
+${balanced(news.items, 32).map((n) => `- ${n.topic}: ${n.title} (${n.source})`).join("\n") || "(none)"}
 ${findNew ? `Pick up to 8 NSE-listed stocks NOT in this list that are worth watching that week because of results, major news or strong technical setups${canSearchWeb() ? "" : " (prefer stocks named in the data above)"}: ${watchlist.join(", ") || "(none)"}.` : "Return an empty stocks list."}
 Return JSON: {"outlook":"2-3 sentences","stocks":[{"ticker":"NSE symbol","why":"short"}]}`;
   const { data } = await research(DiscoverSchema, prompt, { maxSearches: 6 });

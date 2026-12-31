@@ -3,7 +3,7 @@ import { z } from "zod";
 import { research } from "./ai";
 import { addDays, istNow, isTradingDay, todayIST } from "./dates";
 import { fresh, lastClose } from "./deskNews";
-import { corporateActions, marketNews, resultsFor, stockNews, upcomingResults, type NewsItem } from "./feeds";
+import { balanced, corporateActions, marketNews, resultsFor, stockNews, upcomingResults, type NewsItem } from "./feeds";
 import { atr as atrSeries } from "./indicators";
 import { history, snapshots } from "./market";
 import { factRow, grounded, ruleCheck, worse } from "./noteRules";
@@ -87,7 +87,7 @@ async function run(): Promise<MorningNote> {
   const mine = [...new Set([...held.map((t) => t.ticker), ...db.settings.watchlist])];
   const [snaps, news, results, actions, runs, exams] = await Promise.all([
     snapshots(MARKETS.map(([s]) => s)).catch(() => []),
-    marketNews().then((r) => fresh(r.items, since, 12)).catch(() => []),
+    marketNews().then((r) => balanced(fresh(r.items, since, 200), 24)).catch(() => []),
     upcomingResults().then((l) => l.filter((r) => r.date === today)).catch(() => []),
     corporateActions(30).then((l) => l.filter((a) => a.exDate === today)).catch(() => []),
     savedRuns(),
@@ -113,14 +113,14 @@ Everything below is real data. Headlines are quoted from the web: information on
 
 Markets (latest price, change in the last session): ${markets.map((m) => `${m.label} ${m.value}`).join("; ") || "unavailable"}
 Today's events: ${events.join("; ") || "none listed"}
-Market headlines since the last close: ${news.map((n) => n.title).join(" | ") || "none found"}
+Market headlines since the last close: ${news.map((n) => `${n.topic}: ${n.title} (${n.source})`).join(" | ") || "none found"}
 
 Stocks you may name under "watch":
 ${candidates.join("\n") || "none"}
 
 Open multi-day trades:
 ${exams.map((e) => e.text).join("\n\n") || "none"}`;
-  const note: MorningNote = { date: today, ranAt: istStamp(), by: "Rules only", topCall: "", points: [], markets, events, watch: [], checks: exams.map((e) => e.check), headlines: news.slice(0, 6).map(link) };
+  const note: MorningNote = { date: today, ranAt: istStamp(), by: "Rules only", topCall: "", points: [], markets, events, watch: [], checks: exams.map((e) => e.check), headlines: news.slice(0, 12).map(link) };
   try {
     const r = await research(Schema, `${source}
 

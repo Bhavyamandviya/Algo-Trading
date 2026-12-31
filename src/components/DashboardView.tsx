@@ -52,6 +52,7 @@ export default function DashboardView() {
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
   const [filter, setFilter] = useState("");
+  const [topic, setTopic] = useState<"All" | NonNullable<NewsItem["topic"]>>("All");
 
   const load = useCallback(() => {
     return api<Data>("/api/dashboard").then((x) => { setD(x); setErr(""); }).catch((e) => setErr((e as Error).message)).finally(() => setBusy(false));
@@ -116,8 +117,11 @@ export default function DashboardView() {
         </div>
 
         <div className="panel">
-          <h2>Market news today</h2>
-          <div style={{ maxHeight: 520, overflowY: "auto" }}><News items={d.marketNews} /></div>
+          <h2>Market news <span className="meta">{d.marketNews.length} headlines, last 2 days</span></h2>
+          <div className="row" role="group" aria-label="News topic" style={{ marginBottom: 8 }}>
+            {(["All", "India", "Companies", "World", "Economy"] as const).map((t) => <button key={t} type="button" className="mini" aria-pressed={topic === t} style={topic === t ? { fontWeight: 700 } : undefined} onClick={() => setTopic(t)}>{t}</button>)}
+          </div>
+          <div style={{ maxHeight: 520, overflowY: "auto" }}><News items={d.marketNews.filter((n) => topic === "All" || n.topic === topic)} /></div>
         </div>
       </section>
 
@@ -166,7 +170,7 @@ export default function DashboardView() {
         </div>
       </section>
       <p className="note">
-        Sources: BSE India public results calendar and corporate actions; Google News, Economic Times and Moneycontrol RSS; Yahoo Finance results estimates.
+        Sources: BSE India public results calendar and corporate actions; news from Moneycontrol, Economic Times, Mint, BusinessLine, CNBC-TV18, NDTV Profit, Business Standard and Google News; Yahoo Finance results estimates.
         All free, no keys. Headlines link to the original publishers.
       </p>
     </div>
