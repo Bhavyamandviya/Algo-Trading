@@ -26,17 +26,20 @@ export interface Mover { ticker: string; changePct: number; relVol: number; turn
  * scan: liquid (₹50 Cr+ a day), priced ₹50+, moving and trading more than usual for the time of
  * day. Stocks near a price band (circuit) are dropped: they can lock and stop trading.
  */
-export async function topMovers(day: string, sessionFraction: number, limit = 30): Promise<{ movers: Mover[]; screened: number }> {
+export async function topMovers(day: string, sessionFraction: number, limit = 30): Promise<{ movers: Mover[]; screened: number; liquid: number; down: number }> {
   const tickers = await nseTickers(day);
   const snaps = await snapshots(tickers.map((t) => `${t}.NS`));
+  let liquid = 0, down = 0; // how many liquid stocks are falling: Nifty alone can hide a weak market
   const movers = snaps.flatMap((q) => {
     const turnoverCr = (q.avgVolume * q.price) / 1e7;
     if (q.price < 50 || turnoverCr < 50 || !q.avgVolume) return [];
+    liquid++;
+    if (q.changePct < 0) down++;
     if (Math.abs(q.changePct) > 7) return []; // near 10% / 20% bands, or already a huge move
     const relVol = q.volume / (q.avgVolume * sessionFraction);
     const score = Math.min(Math.abs(q.changePct), 5) + Math.min(relVol, 4) + Math.min(turnoverCr / 500, 1);
     return [{ ticker: q.symbol.replace(/\.NS$/, ""), changePct: q.changePct, relVol, turnoverCr, score }];
   });
   movers.sort((a, b) => b.score - a.score);
-  return { movers: movers.slice(0, limit), screened: snaps.length };
+  return { movers: movers.slice(0, limit), screened: snaps.length, liquid, down };
 }
