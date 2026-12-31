@@ -182,7 +182,7 @@ export interface Trade {
   scores: Analysis["scores"];
   thesis: string;
   /** Intraday desk trades: who picked it, and Nifty's change (%) at that moment. Used to learn from results. */
-  desk?: { by: "AI" | "Rules"; niftyPct: number | null; news?: boolean };
+  desk?: { by: "AI" | "Rules"; niftyPct: number | null; news?: boolean; tape?: string };
   /** Research agent trades: sell at the close of this many trading days, counting the day it was bought. */
   maxSessions?: number;
   signals: { technical: MetricRow[]; fundamental: MetricRow[]; moneyFlow: MetricRow[] };

@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Points, Spinner, api } from "@/components/ui";
 import { niceDate, todayIST } from "@/lib/dates";
 import { httpsOnly } from "@/lib/format";
+import type { MarketView } from "@/lib/marketRules";
 import type { MorningNote, TradeCheck } from "@/lib/types";
 
 const TONE: Record<TradeCheck["verdict"], string> = { "Still valid": "p-bull", Weaker: "p-caution", Broken: "p-bear" };
@@ -14,9 +15,10 @@ function Links({ items }: { items: { title: string; url: string; source: string 
 /** The morning note: overnight markets, today's events, what to watch, and a check on each multi-day trade. */
 export default function MorningNotePanel() {
   const [note, setNote] = useState<MorningNote | null | undefined>(undefined);
+  const [view, setView] = useState<MarketView | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
-  const load = useCallback(() => api<{ note: MorningNote | null }>("/api/note").then((r) => setNote(r.note)).catch((e) => { setErr((e as Error).message); setNote((n) => n ?? null); }), []);
+  const load = useCallback(() => api<{ note: MorningNote | null; view: MarketView | null }>("/api/note").then((r) => { setNote(r.note); setView(r.view); }).catch((e) => { setErr((e as Error).message); setNote((n) => n ?? null); }), []);
   useEffect(() => {
     load();
     const t = setInterval(load, 5 * 60e3);
@@ -36,6 +38,12 @@ export default function MorningNotePanel() {
         <button type="button" onClick={write} disabled={busy}>{note && !old ? "Update now" : "Write today's note"}</button>
         <span className={`meta ${err ? "err" : ""}`}>{busy ? <><Spinner />Reading prices and news. Up to a minute…</> : err}</span>
       </div>
+      {view && (
+        <div style={{ marginBottom: 12 }}>
+          <p style={{ margin: "0 0 4px" }}><b>Market view{view.date === todayIST() ? "" : ` from ${niceDate(view.date)}`}:</b> <span className={`pill ${view.score >= 2 ? "p-bull" : view.score <= -2 ? "p-bear" : "p-caution"}`}>{view.verdict}</span></p>
+          <p className="note" style={{ marginTop: 0 }}>{view.parts.map((p) => `${p.label}: ${p.value} (${p.score > 0 ? "+1" : p.score < 0 ? "−1" : "0"})`).join(" · ")}. New multi-day buys need a total of +2 or more; this one is {view.score}.</p>
+        </div>
+      )}
       {note === undefined ? <p className="meta"><Spinner />Loading…</p> : !note ? <p className="empty">No note yet. It is written by itself between 8:00 and 9:12 AM on trading days, or press the button.</p> : (
         <>
           {note.error && <p className="note">{note.error}</p>}

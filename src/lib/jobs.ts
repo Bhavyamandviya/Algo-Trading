@@ -5,9 +5,10 @@ import { autoFno, updateFno } from "./fnoDesk";
 import { lastFinalSession } from "./historyStore";
 import { errMessage } from "./http";
 import { intradaySlots, runIntradayDesk } from "./intradayDesk";
+import { morningGate } from "./marketView";
 import { noteDue, runMorningNote } from "./morningNote";
 import { runResearch, savedRuns } from "./researchAgent";
-import { read, withLock } from "./store";
+import { mutate, read, withLock } from "./store";
 import { updatePositions } from "./updatePositions";
 
 /**
@@ -29,18 +30,35 @@ export function waitForOpen(now: Date): number {
   return s >= from && s < to ? (to - s) * 1000 : 0;
 }
 
+/**
+ * A desk order not filled within 20 minutes was planned for a market that may have turned since, and it
+ * blocks the only slot. (31 Dec 2026: a CUMMINSIND short waited 2 hours 19 minutes, then filled while
+ * Nifty was rising.) Runs after the price check, so an order that did reach its price is kept.
+ */
+export async function dropStaleOrders(day: string, mins: number): Promise<string | null> {
+  const stale = (t: { status: string; horizon: string; desk?: unknown; openedOn: string; openedAt?: string }) =>
+    t.status === "pending" && t.horizon === "intraday" && !!t.desk && t.openedOn === day && !!t.openedAt && mins - (+t.openedAt.slice(11, 13) * 60 + +t.openedAt.slice(14, 16)) >= 20;
+  if (!(await read()).trades.some(stale)) return null;
+  const gone = await mutate((db) => db.trades.filter(stale).map((t) => { Object.assign(t, { status: "cancelled", exitReason: "Not filled", closedOn: day }); return t.ticker; }));
+  return gone.length ? `cancelled unfilled orders: ${gone.join(", ")}` : null;
+}
+
 /** Before the open: the morning note. In market hours: alerts, the intraday desk when it is due, then fills, stops and targets. */
 export async function marketCheck(): Promise<string[]> {
   const { day, mins } = clock();
   // After the close, keep checking until 4:30 PM so intraday trades close at the official closing
   // price once Yahoo posts it (usually a few minutes after 3:30). Re-running is harmless.
   const afterClose = mins >= 932 && mins < 990 && isTradingDay(day);
+  const gate: string[] = [];
+  if (mins >= 480 && mins < 930) {
+    try { const s = await withLock("market-view", 60, morningGate); if (s) gate.push(s); } catch (e) { gate.push(`Market view failed: ${errMessage(e)}`); }
+  }
   if (await noteDue().catch(() => false)) {
     // Several checks can land before the open; the lock and noteDue keep it to one note.
-    try { return [await withLock("note", 200, async () => ((await noteDue()) ? `morning note: ${(await runMorningNote()).error ?? "ready"}` : "morning note: already done")) ?? "morning note: running elsewhere"]; } catch (e) { return [`Morning note failed: ${errMessage(e)}`]; }
+    try { return [...gate, await withLock("note", 200, async () => ((await noteDue()) ? `morning note: ${(await runMorningNote()).error ?? "ready"}` : "morning note: already done")) ?? "morning note: running elsewhere"]; } catch (e) { return [...gate, `Morning note failed: ${errMessage(e)}`]; }
   }
-  if (!marketOpen() && !afterClose) return ["Market closed: nothing to do."];
-  const log: string[] = [];
+  if (!marketOpen() && !afterClose) return gate.length ? gate : ["Market closed: nothing to do."];
+  const log: string[] = [...gate];
   const attempt = async (what: string, f: () => Promise<string | null>) => {
     try { const s = await f(); if (s) log.push(s); } catch (e) { log.push(`${what} failed: ${errMessage(e)}`); }
   };
@@ -64,6 +82,7 @@ export async function marketCheck(): Promise<string[]> {
     const r = await updatePositions();
     return `price check ${r.at} IST: ${r.updated} checked, ${r.filled} filled, ${r.closed} closed, ${r.expired} expired (${r.source})`;
   });
+  await attempt("Old orders", () => dropStaleOrders(day, mins));
   return log;
 }
 

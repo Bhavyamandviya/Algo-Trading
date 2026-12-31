@@ -40,7 +40,11 @@ export function dayInfo() {
  * NSE trading holidays that fall on weekdays. Only dates confirmed here are listed: add the year's
  * list from https://www.nseindia.com/resources/exchange-communication-holidays when it is published.
  */
-export const NSE_HOLIDAYS = new Set(["2026-12-25"]);
+export const NSE_HOLIDAYS = new Set([
+  "2026-12-25",
+  // NSE circular CMTR78111, 22 Dec 2026. 29 Oct 2027 (Diwali) has only the short evening Muhurat session.
+  "2027-01-26", "2027-03-10", "2027-03-22", "2027-03-26", "2027-04-14", "2027-04-15", "2027-04-19", "2027-05-17", "2027-06-16", "2027-10-29",
+]);
 
 /** Weekend or NSE holiday: no trading. (Name kept from before holidays were added.) */
 const isWeekend = (day: string) => [0, 6].includes(new Date(day + "T00:00:00Z").getUTCDay()) || NSE_HOLIDAYS.has(day);

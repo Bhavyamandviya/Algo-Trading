@@ -5,6 +5,7 @@ import { fillOpeningVolume, history } from "./market";
 import { readStored } from "./historyStore";
 import { readIntraday, updateIntradayAll } from "./intradayStore";
 import { MIN_NET_TARGET, NIFTY_LONG_LIMIT, buildScan, rulePicks, sessionFraction, validate } from "./intradayDesk";
+import { liveTape, tapeAllows } from "./marketRules";
 import { industries } from "./nse";
 import { kvGet, kvSet, read } from "./store";
 import { istStamp } from "./trades";
@@ -99,12 +100,13 @@ async function runSwing(job: Job, marketFilter: boolean): Promise<BacktestResult
 /* ---------- intraday: the desk's own scan, filters and limits, replayed on 5-minute bars ---------- */
 
 interface DayData { ticker: string; day: Candle[]; prev: Candle[]; prevClose: number; avgVol: number; cum: number[] }
-export interface IntradayVariant { label: string; niftyLongLimit?: number; lastEntry?: string; stopAtr?: number }
+export interface IntradayVariant { label: string; niftyLongLimit?: number; lastEntry?: string; stopAtr?: number; tape?: boolean }
 const VARIANTS: IntradayVariant[] = [
-  { label: "Desk rules as they are", niftyLongLimit: NIFTY_LONG_LIMIT },
-  { label: "Without the rule against longs when Nifty is down over 0.5%" },
-  { label: "No new entries after 1:30 PM", niftyLongLimit: NIFTY_LONG_LIMIT, lastEntry: "13:30" },
-  { label: "Wider stop: 0.7× ATR, target still 2× the risk", niftyLongLimit: NIFTY_LONG_LIMIT, stopAtr: 0.7 },
+  { label: "Desk rules as they are", niftyLongLimit: NIFTY_LONG_LIMIT, tape: true },
+  { label: "Without the rule to follow the live market", niftyLongLimit: NIFTY_LONG_LIMIT },
+  { label: "Without the rule against longs when Nifty is down over 0.5%", tape: true },
+  { label: "No new entries after 1:30 PM", niftyLongLimit: NIFTY_LONG_LIMIT, lastEntry: "13:30", tape: true },
+  { label: "Wider stop: 0.7× ATR, target still 2× the risk", niftyLongLimit: NIFTY_LONG_LIMIT, stopAtr: 0.7, tape: true },
 ];
 const LIQUID = ["RELIANCE", "HDFCBANK", "ICICIBANK", "INFY", "TCS", "SBIN", "AXISBANK", "BHARTIARTL", "LT", "TATASTEEL", "BAJFINANCE", "M&M"];
 const SLIP = 0.0005;
@@ -136,6 +138,9 @@ export function replayDay(date: string, data: DayData[], nifty: { day: Candle[];
     scans.sort((a, b) => b.score - a.score);
     const nn = nifty ? upto(nifty.day) : 0;
     const niftyPct = nifty && nn ? (nifty.day[nn - 1].close / nifty.prevClose - 1) * 100 : 0;
+    let up = 0, seen = 0;
+    if (v.tape) for (const d of data) { const n = upto(d.day); if (n) { seen++; if (d.day[n - 1].close > d.prevClose) up++; } }
+    const tape = v.tape ? liveTape(nifty && nn ? nifty.day[nn - 1].close - nifty.day[0].open : null, seen ? up / seen : null) : null;
     let placed = 0;
     const shortlist = scans.slice(0, 12);
     for (const pick of rulePicks(shortlist)) {
@@ -146,6 +151,7 @@ export function replayDay(date: string, data: DayData[], nifty: { day: Candle[];
       const sec = sector[p.ticker] ?? "";
       if (sec && trades.some((x) => x.sector === sec && x.exitTime! > t)) continue;
       if (long && v.niftyLongLimit != null && niftyPct < v.niftyLongLimit) continue;
+      if (tape && !tapeAllows(tape, long ? "Long" : "Short")) continue;
       if (validate(p, s, t)) continue;
       const d = data.find((x) => x.ticker === p.ticker)!, i = upto(d.day);
       if (i >= d.day.length) continue;

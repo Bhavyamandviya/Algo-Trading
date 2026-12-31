@@ -123,7 +123,13 @@ export function stockNews(ticker: string, name: string, days = 3, limit = 8): Pr
     const items = await rss(`https://news.google.com/rss/search?q=${q}&hl=en-IN&gl=IN&ceid=IN:en`, "Google News", 60);
     return items
       // The headline must name the company, and the company's own blog or marketing pages don't count as news.
-      .filter((n) => { const t = n.title.toLowerCase(); return t.includes(first) || t.includes(ticker.toLowerCase()); })
+      .filter((n) => {
+        const t = n.title.toLowerCase();
+        // CUMMINSIND got headlines about the cricketer Pat Cummins and Cummins Inc. in the US (31 Dec 2026).
+        if (/\((nyse|nasdaq|lse|asx|tsx)\b/.test(t)) return false;
+        if (t.includes(ticker.toLowerCase()) || (short.includes(" ") && t.includes(short.toLowerCase()))) return true;
+        return t.includes(first) && /\b(shares?|stocks?|nse|bse|sensex|nifty|crore|cr|rs\.?|ltd|limited|india|q[1-4]|ipo)\b|₹/.test(t);
+      })
       .filter((n) => { const s = n.source.toLowerCase(); return !s.startsWith(first) && !s.startsWith(ticker.toLowerCase()); })
       .slice(0, limit);
   });

@@ -1,4 +1,5 @@
 import "server-only";
+import { saveBreadth } from "./marketView";
 import { z } from "zod";
 import { research } from "./ai";
 import { longExit, marketUpDays } from "./backtest";
@@ -83,9 +84,11 @@ async function run(): Promise<ResearchRun> {
   const sector = await industries().catch(() => ({} as Record<string, string>));
   const stocks = (await storedStocks()).filter((s) => s.bars.at(-1)!.date === session);
   const strengths: number[] = [];
+  let above20 = 0;
   const found: Candidate[] = [];
   for (const [k, s] of stocks.entries()) {
     const c = s.bars, last = c.at(-1)!, vol20 = c.slice(-20).reduce((a, b) => a + b.volume, 0) / 20;
+    if (last.close > c.slice(-20).reduce((a, b) => a + b.close, 0) / 20) above20++;
     strengths.push(last.close / c[c.length - 127].close - 1);
     const hit = swingSignals(c).signals.filter((x) => recent.has(c[x.i].date)).sort((a, b) => b.i - a.i || (record(b.id)?.avgR ?? 0) - (record(a.id)?.avgR ?? 0))[0];
     if (hit && (vol20 * last.close) / 1e7 >= 50) {
@@ -94,6 +97,7 @@ async function run(): Promise<ResearchRun> {
     }
     if (k % 20 === 0) await new Promise((r) => setImmediate(r));
   }
+  if (stocks.length >= 100) await saveBreadth(session, above20 / stocks.length).catch(() => {});
   strengths.sort((a, b) => a - b);
   const pctile = (v: number) => (strengths.filter((x) => x <= v).length / strengths.length) * 100;
   const passed: ResearchRun["passed"] = [];
