@@ -261,6 +261,8 @@ export interface Settings {
   taxSlabPct: number;
   /** Place paper orders for the research agent's picks by itself. Off unless you switch it on. */
   researchAuto?: boolean;
+  /** Let the F&O rule place one paper trade at a time by itself. Off unless you switch it on. */
+  fnoAuto?: boolean;
   /** Also send fired alerts by email. Off unless you switch it on (needs keys in .env). */
   alertEmail?: boolean;
 }

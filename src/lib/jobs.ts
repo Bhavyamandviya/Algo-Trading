@@ -1,7 +1,7 @@
 import "server-only";
 import { checkAlerts } from "./alerts";
 import { istNow, isTradingDay, marketOpen } from "./dates";
-import { updateFno } from "./fnoDesk";
+import { autoFno, updateFno } from "./fnoDesk";
 import { lastFinalSession } from "./historyStore";
 import { errMessage } from "./http";
 import { intradaySlots, runIntradayDesk } from "./intradayDesk";
@@ -82,10 +82,12 @@ export async function researchJob(): Promise<string> {
   return r ? `research agent: ${r.picks.length} picks from ${r.screened} stocks (${r.by})` : "research agent: already done, or running elsewhere";
 }
 
-/** Check F&O paper trades you placed against NSE's evening file. It never opens a trade. */
+/** Check F&O paper trades against NSE's evening file, then let the automatic rule decide if it's switched on. */
 export async function fnoJob(): Promise<string> {
   const r = await updateFno();
-  return `F&O paper trades: ${r.error ?? (r.changed.join(", ") || (r.sessions.length ? `checked to ${r.sessions[r.sessions.length - 1]}` : "nothing new"))}`;
+  // With prices still missing, a trade may look open or a loss may not be counted yet, so don't decide.
+  const auto = r.error ? null : await autoFno().catch((e) => `automatic rule failed: ${errMessage(e)}`);
+  return `F&O paper trades: ${r.error ?? (r.changed.join(", ") || (r.sessions.length ? `checked to ${r.sessions[r.sessions.length - 1]}` : "nothing new"))}${auto ? `; ${auto}` : ""}`;
 }
 
 /** Vercel's evening run: a last price check on final prices, setup alerts, F&O paper trades, then research. */

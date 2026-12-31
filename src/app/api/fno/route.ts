@@ -7,7 +7,7 @@ export async function GET() {
   return ok((await read()).fno);
 }
 
-/** Place a paper order. Only the page's form calls this; nothing in the app places F&O trades by itself. */
+/** Place a paper order. Only the page's form calls this; the automatic rule places its trades in fnoDesk.ts. */
 export async function POST(req: Request) {
   const b = await body<Partial<OrderInput> & { thesis?: string }>(req);
   if (typeof b?.symbol !== "string" || typeof b.expiry !== "string" || (b.opt !== "CE" && b.opt !== "PE") || typeof b.buy !== "number" || (b.sell !== null && typeof b.sell !== "number"))

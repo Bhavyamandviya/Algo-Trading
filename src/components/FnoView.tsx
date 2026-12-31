@@ -2,7 +2,9 @@
 import { useCallback, useEffect, useState } from "react";
 import { Pill, Spinner, Tile, api } from "@/components/ui";
 import { niceDate } from "@/lib/dates";
-import { FNO, contractName, fnoCharges, fnoPnl, isRise, legsAtLimit, marginOf, maxGainOf, maxLossOf, breakEven, net, openPnl, qty, realised, tradePnl, type FnoTrade, type Idea, type OptType } from "@/lib/fno";
+import { FNO, contractName, fnoCharges, fnoPnl, isRise, legsAtLimit, marginOf, maxGainOf, maxLossOf, breakEven, net, openPnl, qty, realised, tradePnl, type FnoPick, type FnoTrade, type Idea, type OptType } from "@/lib/fno";
+import saved from "@/lib/fnoBacktest.json";
+import { RULES, type RuleSetting } from "@/lib/fnoRules";
 import { fmt, rupees, tone } from "@/lib/format";
 
 interface Chain {
@@ -96,7 +98,7 @@ export default function FnoView() {
     <div className="view">
       <p className="banner" style={{ margin: 0 }}>
         <b>Practice only.</b> F&amp;O can lose money much faster than shares: an option can lose everything you paid in a few days.
-        This page never places real orders, and nothing here is placed automatically.
+        This page never places real orders.
       </p>
 
       <div className="tiles">
@@ -116,6 +118,8 @@ export default function FnoView() {
           <span className={`meta ${msg.err ? "err" : ""}`} role="status">{msg.text}</span>
         </div>
       </section>
+
+      <AutoRule />
 
       <section className="panel">
         <h2>New trade {chain && <span className="meta">NSE closing prices for {niceDate(chain.date)}, not live</span>}</h2>
@@ -182,7 +186,7 @@ export default function FnoView() {
                 const r = tradePnl(t);
                 return (
                   <tr key={t.id}>
-                    <td><b>{contractName(t)}</b><div className="note">{t.lots} lot{t.lots === 1 ? "" : "s"} of {t.lot} · expiry {niceDate(t.expiry)}</div></td>
+                    <td><b>{contractName(t)}</b><div className="note">{t.auto && "Automatic · "}{t.lots} lot{t.lots === 1 ? "" : "s"} of {t.lot} · expiry {niceDate(t.expiry)}</div></td>
                     <td>{niceDate(t.filledOn)} → {niceDate(t.closedOn)}</td>
                     <td className="v">{t.entry && fmt(net(t.entry))}</td>
                     <td className="v">{t.exit && fmt(net(t.exit))}</td>
@@ -217,11 +221,61 @@ export default function FnoView() {
   );
 }
 
+/** The switch for the automatic rule, with its test result beside it. */
+function AutoRule() {
+  const [d, setD] = useState<{ on: boolean; picks: FnoPick[] } | null>(null);
+  const [err, setErr] = useState("");
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { api<{ on: boolean; picks: FnoPick[] }>("/api/fno/auto").then(setD).catch((e) => setErr((e as Error).message)); }, []);
+  async function toggle(on: boolean) {
+    setBusy(true); setErr("");
+    try { await api("/api/settings", { method: "PUT", json: { fnoAuto: on } }); setD((x) => x && { ...x, on }); } catch (e) { setErr((e as Error).message); }
+    setBusy(false);
+  }
+  const s = saved, rule = s.chosen as RuleSetting, last = d?.picks[0];
+  const row = (name: string, x: { n: number; win?: number; avg?: number; total?: number; worstRun?: number; lo?: number; hi?: number }) => (
+    <tr><td>{name}</td><td className="v">{x.n}</td><td className="v">{x.n ? `${x.win}%` : "—"}</td><td className={`v ${tone(x.avg)}`}>{x.n ? rupees(x.avg!) : "—"}</td><td className={`v ${tone(x.total)}`}>{x.n ? rupees(x.total!) : "—"}</td><td className="v">{x.n ? rupees(x.worstRun!) : "—"}</td><td className="v">{x.n ? `${rupees(x.lo!)} to ${rupees(x.hi!)}` : "—"}</td></tr>
+  );
+  return (
+    <section className="panel">
+      <h2>Automatic picking <span className="meta">paper trades only</span></h2>
+      <label className="row"><input type="checkbox" checked={d?.on ?? false} disabled={!d || busy} onChange={(e) => toggle(e.target.checked)} /> Let the rule place one Nifty spread at a time</label>
+      {err && <p className="status err">{err}</p>}
+      <p className={s.proven ? "note" : "banner"}>
+        <b>{s.proven ? "Positive in the past test, which doesn't promise the same again." : "Not proven to make money."}</b>{" "}
+        On {s.later.n} past trades from {day(s.judgedFrom)} to {day(s.to)}, it {s.later.avg! < 0 ? "lost" : "made"} {rupees(Math.abs(s.later.avg!))} a trade on average after costs.
+        {!s.proven && ` The true average could be anywhere from ${rupees(s.later.lo!)} to ${rupees(s.later.hi!)}, so there's no sign it makes money.`}
+      </p>
+      <p className="note"><b>The rule:</b> {RULES[rule.rule]} It buys the spread that needs the smallest move to break even, with at least {rule.sessions} sessions left. {rule.exit === "half" ? "The stop is half the cost, and the target is halfway to the most the spread can be worth." : "It's normally held until expiry."}</p>
+      {last && <p className="note"><b>Latest decision</b> (from {niceDate(last.date)} prices): {last.text}</p>}
+      <details>
+        <summary className="meta">Test results in full</summary>
+        <div className="tblwrap"><table>
+          <thead><tr><th>After charges</th><th className="v">Trades</th><th className="v">Won</th><th className="v">Average</th><th className="v">Total</th><th className="v">Worst losing run</th><th className="v">95% range of average</th></tr></thead>
+          <tbody>
+            {row("Earlier part, used to choose the rule", s.early)}
+            {row("Later part, the real test", s.later)}
+            {row("Later part, without the price-gap cost", s.laterNoGap)}
+            {row("Later part, opposite direction", s.opposite)}
+          </tbody>
+        </table></div>
+        <ul className="pts">
+          <li>Tested on {s.sessions} sessions of NSE&apos;s end-of-day prices, {day(s.from)} to {day(s.to)}. {s.tried} combinations were tried, and the one with the best average in the earlier part was judged on the later part.</li>
+          <li>Picking the direction by coin flip instead averaged {rupees(s.random.avg)} a trade. {s.random.asGood}% of coin-flip runs did at least as well as the rule. Taking the opposite direction did better here, but its range also includes a loss, so that isn&apos;t a rule to follow either.</li>
+          <li>The price-gap cost is an assumption: ₹{s.gap.toFixed(2)} a share for each option bought or sold. It is not taken off your paper trades above. Charges are today&apos;s rates throughout.</li>
+        </ul>
+      </details>
+      <p className="note">It decides once each evening from NSE&apos;s newest file and orders for the next session, within the same limits as your own trades. You can cancel its order or close its trade. Switching it off doesn&apos;t close a trade that&apos;s already on.</p>
+    </section>
+  );
+}
+const day = (d: string) => new Date(`${d}T00:00:00Z`).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+
 function LiveTrade({ t, act }: { t: FnoTrade; act: (id: string, a: "cancel" | "close" | "keep") => void }) {
   const p = openPnl(t);
   return (
     <div style={{ marginBottom: 12 }}>
-      <p className="sub">{contractName(t)} <Pill>{t.status === "open" ? "Open" : "Waiting to fill"}</Pill></p>
+      <p className="sub">{contractName(t)} <Pill>{t.status === "open" ? "Open" : "Waiting to fill"}</Pill> {t.auto && <Pill>Automatic</Pill>}</p>
       <div className="tblwrap"><table><tbody>
         <tr><td>View</td><td className="v">{isRise(t) ? "Rise" : "Fall"}</td><td>Expires</td><td className="v">{niceDate(t.expiry)}</td></tr>
         <tr><td>Size</td><td className="v">{t.lots} × {t.lot} = {qty(t)}</td><td>Most you can lose</td><td className="v">{rupees(t.maxLoss)}</td></tr>
@@ -230,7 +284,7 @@ function LiveTrade({ t, act }: { t: FnoTrade; act: (id: string, a: "cancel" | "c
           {t.status === "open" ? <><td>Result if closed at {t.lastOn ? `${niceDate(t.lastOn)}'s` : "the"} close{t.last ? ` (${fmt(net(t.last))})` : ""}</td><td className={`v ${tone(p)}`}><b>{rupees(p)}</b></td></> : <><td>Can fill on</td><td className="v">{niceDate(t.validFrom)}</td></>}
         </tr>
       </tbody></table></div>
-      {t.thesis && <p className="note">Your reason: {t.thesis}</p>}
+      {t.thesis && <p className="note">{t.auto ? "Why it was picked" : "Your reason"}: {t.thesis}</p>}
       {t.note && <p className="banner">{t.note}</p>}
       <div className="row" style={{ marginTop: 8 }}>
         {t.status === "pending" && <button type="button" onClick={() => act(t.id, "cancel")}>Cancel order</button>}

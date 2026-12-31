@@ -54,6 +54,7 @@ export interface FnoTrade extends FnoContract {
   spotAtPlan: number;
   pricedOn: string;          // date of the NSE file it was planned from
   thesis: string;
+  auto?: boolean;            // placed by the automatic rule, not by you
   entry?: Legs; filledOn?: string;
   exit?: Legs; closedOn?: string; exitReason?: string; settled?: boolean;
   recordedOn?: string;       // the day this app found out about the exit
@@ -61,6 +62,9 @@ export interface FnoTrade extends FnoContract {
   closeFrom?: string;        // you asked to close: the first session whose close may be used
   note?: string;
 }
+
+/** What the automatic picker decided from one NSE file. Saved once per file, so two servers can't both act on it. */
+export interface FnoPick { date: string; at: string; text: string; tradeId?: string }
 
 const r2 = (v: number) => Math.round(v * 100) / 100;
 export const qty = (c: { lot: number; lots: number }) => c.lot * c.lots;

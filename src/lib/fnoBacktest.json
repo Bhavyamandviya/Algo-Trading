@@ -1,0 +1,66 @@
+{
+  "ranOn": "2026-12-31",
+  "from": "2024-01-01",
+  "to": "2026-12-30",
+  "judgedFrom": "2025-10-16",
+  "sessions": 738,
+  "tried": 12,
+  "chosen": {
+    "rule": "trend",
+    "sessions": 3,
+    "exit": "hold"
+  },
+  "gap": 0.25,
+  "early": {
+    "n": 48,
+    "win": 44,
+    "avg": -6,
+    "total": -301,
+    "worstRun": -5322,
+    "longest": 4,
+    "drawdown": -7281,
+    "lo": -370,
+    "hi": 381
+  },
+  "later": {
+    "n": 28,
+    "win": 25,
+    "avg": -385,
+    "total": -10774,
+    "worstRun": -10601,
+    "longest": 9,
+    "drawdown": -10774,
+    "lo": -866,
+    "hi": 137
+  },
+  "laterNoGap": {
+    "n": 28,
+    "win": 25,
+    "avg": -351,
+    "total": -9834,
+    "worstRun": -10278,
+    "longest": 9,
+    "drawdown": -10278,
+    "lo": -830,
+    "hi": 157
+  },
+  "opposite": {
+    "n": 31,
+    "win": 42,
+    "avg": 227,
+    "total": 7043,
+    "worstRun": -3951,
+    "longest": 4,
+    "drawdown": -5950,
+    "lo": -313,
+    "hi": 762
+  },
+  "random": {
+    "avg": -224,
+    "lo": -619,
+    "hi": 201,
+    "asGood": 78
+  },
+  "proven": false,
+  "othersPositive": 0
+}

@@ -19,6 +19,7 @@ export async function PUT(req: Request) {
   const s = await mutate((db) => {
     if (b.taxSlabPct != null) db.settings.taxSlabPct = b.taxSlabPct;
     if (typeof b.researchAuto === "boolean") db.settings.researchAuto = b.researchAuto;
+    if (typeof b.fnoAuto === "boolean") db.settings.fnoAuto = b.fnoAuto;
     if (typeof b.alertEmail === "boolean") db.settings.alertEmail = b.alertEmail;
     if (typeof b.intradayAuto === "boolean") db.settings.intradayAuto = b.intradayAuto;
     if (b.intradayRiskPct != null) db.settings.intradayRiskPct = b.intradayRiskPct;
