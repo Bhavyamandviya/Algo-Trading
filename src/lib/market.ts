@@ -31,11 +31,11 @@ export const storedHistory = history;
 const istStamp = (d: Date) => new Date(d.getTime() + 5.5 * 3600e3).toISOString().slice(0, 16).replace("T", " ");
 
 /**
- * 5-minute candles from Yahoo (free, close to live), oldest first, IST date and time.
- * Yahoo keeps about 60 days of 5-minute data. Only bars inside the 9:15–15:30 session are kept.
+ * 5-minute (or 1-minute) candles from Yahoo (free, close to live), oldest first, IST date and time.
+ * Yahoo keeps about 60 days of 5-minute data and 7 days of 1-minute data. Only bars inside the 9:15–15:30 session are kept.
  */
-export async function intradayBars(symbol: string, days = 5): Promise<Candle[]> {
-  const c = await yf.chart(symbol, { period1: new Date(Date.now() - Math.min(days, 59) * DAY), interval: "5m" });
+export async function intradayBars(symbol: string, days = 5, interval: "5m" | "1m" = "5m"): Promise<Candle[]> {
+  const c = await yf.chart(symbol, { period1: new Date(Date.now() - Math.min(days, interval === "1m" ? 6 : 59) * DAY), interval });
   const bars = c.quotes
     .filter((q) => q.open != null && q.high != null && q.low != null && q.close != null)
     .map((q): Candle & { time: string } => { const s = istStamp(q.date); return { date: s.slice(0, 10), time: s.slice(11), open: q.open!, high: q.high!, low: q.low!, close: q.close!, volume: q.volume ?? 0 }; })
@@ -59,6 +59,28 @@ export function fillOpeningVolume(day: Candle[], dayVolume: number): Candle[] {
   if (!first || first.time !== "09:15" || first.volume || day.length < 2) return day;
   const missing = dayVolume - day.reduce((s, b) => s + b.volume, 0);
   return missing > 0 && missing < dayVolume * 0.6 ? [{ ...first, volume: missing }, ...day.slice(1)] : day;
+}
+
+export interface LiveChart { date: string; bars: (Candle & { time: string })[]; price: number; at: string }
+
+/** The latest session's candles and the last traded price with its time, for the live chart. */
+export async function liveChart(symbol: string, minutes: 1 | 5): Promise<LiveChart | null> {
+  const c = await yf.chart(symbol, { period1: new Date(Date.now() - 6 * DAY), interval: minutes === 1 ? "1m" : "5m" });
+  const at = c.meta.regularMarketTime, price = c.meta.regularMarketPrice;
+  if (!at || !price) return null;
+  const bars: LiveChart["bars"] = [];
+  for (const q of c.quotes) {
+    if (q.open == null || q.high == null || q.low == null || q.close == null) continue;
+    const s = istStamp(q.date), date = s.slice(0, 10), m = +s.slice(11, 13) * 60 + +s.slice(14, 16);
+    if (m < 555 || m > 930) continue;
+    // Yahoo adds the latest trade as an extra point with an odd time: fold it into the candle it belongs to.
+    const start = m - (m % minutes), time = `${String(Math.floor(start / 60)).padStart(2, "0")}:${String(start % 60).padStart(2, "0")}`;
+    const last = bars.at(-1);
+    if (last && last.date === date && last.time === time) Object.assign(last, { high: Math.max(last.high, q.high), low: Math.min(last.low, q.low), close: q.close, volume: last.volume + (q.volume ?? 0) });
+    else bars.push({ date, time, open: q.open, high: q.high, low: q.low, close: q.close, volume: q.volume ?? 0 });
+  }
+  const date = bars.at(-1)?.date;
+  return date ? { date, bars: fillOpeningVolume(bars.filter((b) => b.date === date), c.meta.regularMarketVolume ?? 0) as LiveChart["bars"], price, at: new Date(at).toISOString() } : null;
 }
 
 /** Turn what the user typed ("tcs", "Tata Consultancy", "RELIANCE.NS") into a Yahoo symbol. */

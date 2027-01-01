@@ -1,11 +1,11 @@
 import "server-only";
 import * as groww from "./groww";
 import { errMessage } from "./http";
-import { history, intradayBars } from "./market";
+import { history, intradayBars, quotes } from "./market";
 import { kvGet, kvSet, mutate, read, storageKind } from "./store";
-import { todayIST } from "./dates";
-import { evaluate, istStamp, type TradeUpdate } from "./trades";
-import type { Candle } from "./types";
+import { marketOpen, todayIST } from "./dates";
+import { evaluate, isLong, istStamp, type TradeUpdate } from "./trades";
+import type { Candle, Trade } from "./types";
 
 const DAY = 864e5;
 
@@ -26,13 +26,35 @@ export async function lastUpdate(): Promise<UpdateResult | null> {
 
 /**
  * Check every open trade and pending order against the latest prices and close or fill any that
- * reached their levels. Daily bars come from Yahoo (a few minutes delayed during market hours);
+ * reached their levels. Daily bars come from Yahoo (NSE prices are usually seconds old, BSE up to 15 minutes);
  * with Groww connected, the last 29 days use 5-minute bars and Groww's last traded price.
  * Overlapping calls share one run.
  */
 export function updatePositions(): Promise<UpdateResult> {
   g.__pdRunning ??= run().then(async (r) => { if (storageKind() === "redis") await kvSet("last-check", JSON.stringify(r)).catch(() => {}); return (g.__pdLast = r); }).finally(() => { g.__pdRunning = null; });
   return g.__pdRunning;
+}
+
+/** Has `price` reached a level that should fill or close this trade? */
+export function touches(t: Trade, price: number): boolean {
+  if (t.status === "pending") return t.trigger === "above" ? price >= t.entry : price <= t.entry;
+  if (t.status !== "open") return false;
+  return isLong(t) ? price <= t.stop || price >= t.target : price >= t.stop || price <= t.target;
+}
+
+/**
+ * The quick check between full ones: one small request for the latest prices, and a full check only
+ * when a price has reached an entry, stop or target. Returns what was touched, or null.
+ */
+export async function quickCheck(): Promise<string | null> {
+  if (!marketOpen()) return null;
+  const live = (await read()).trades.filter((t) => t.status === "open" || t.status === "pending");
+  if (!live.length) return null;
+  const px = new Map((await quotes([...new Set(live.map((t) => t.symbol))])).map((q) => [q.symbol, q.price]));
+  const hit = live.filter((t) => { const p = px.get(t.symbol); return p != null && touches(t, p); });
+  if (!hit.length) return null;
+  const r = await updatePositions();
+  return `quick check ${r.at} IST: ${hit.map((t) => t.ticker).join(", ")} reached a level; ${r.filled} filled, ${r.closed} closed`;
 }
 
 async function run(): Promise<UpdateResult> {
@@ -75,11 +97,22 @@ async function run(): Promise<UpdateResult> {
     } catch { /* daily bars still work */ }
   }));
 
+  // Intraday trades are judged on 1-minute candles: the 5-minute candle in which an order filled can't be
+  // used (what came first is unknown), which left up to 5 minutes where a touched stop went unseen.
+  const fine = new Map<string, Candle[]>();
+  await Promise.all([...new Set(open.filter((t) => t.horizon === "intraday" && t.openedOn === todayIST()).map((t) => t.symbol))].map(async (s) => {
+    try {
+      const bars = await intradayBars(s, 1, "1m");
+      // Only the 5-minute data carries the official close, as a 15:30 candle.
+      if (bars.length) fine.set(s, [...bars.filter((b) => (b.time ?? "") < "15:30"), ...(intra.get(s) ?? []).filter((b) => b.date === todayIST() && (b.time ?? "") >= "15:30")]);
+    } catch { /* 5-minute candles still work */ }
+  }));
+
   const counts = await mutate((db) => {
     let updated = 0, closed = 0, filled = 0, expired = 0;
     for (const t of db.trades) {
       if ((t.status !== "open" && t.status !== "pending") || !daily.has(t.symbol)) continue;
-      const u: TradeUpdate | null = evaluate(t, daily.get(t.symbol)!, intra.get(t.symbol) ?? null, ltps[t.ticker] ?? null);
+      const u: TradeUpdate | null = evaluate(t, daily.get(t.symbol)!, (t.horizon === "intraday" ? fine.get(t.symbol) : null) ?? intra.get(t.symbol) ?? null, ltps[t.ticker] ?? null);
       if (!u) continue;
       // Today's daily bar is the latest price so far: label it with the time it was fetched.
       if (u.lastChecked === todayIST()) u.lastChecked = istStamp();

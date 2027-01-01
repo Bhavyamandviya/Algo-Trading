@@ -127,8 +127,8 @@ export default function PositionsView() {
         <span className={`meta ${msg.err ? "err" : ""}`}>{busy && <Spinner />}{msg.text}</span>
       </div>
       <p className="note" style={{ margin: 0 }}>
-        Prices refresh automatically every 2 minutes in market hours (Mon–Fri 9:15 AM–3:30 PM) and once after the close, while the app is running.
-        {autoAt && ` Last check ${when(autoAt)} IST.`} Yahoo prices run a few minutes behind the exchange.
+        Prices refresh automatically every 2 minutes in market hours (Mon–Fri 9:15 AM–3:30 PM) and once after the close, while the app is running. In between, the app on your computer looks every 15 seconds whether a price has reached an entry, stop or target.
+        {autoAt && ` Last check ${when(autoAt)} IST.`} Yahoo&apos;s NSE prices are usually seconds old; BSE prices can be 15 minutes late.
       </p>
 
       <section className="panel">

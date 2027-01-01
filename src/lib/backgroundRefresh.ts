@@ -5,6 +5,7 @@ import { lastFinalSession } from "./historyStore";
 import { liquidUniverse, warmUniverse } from "./historyUniverse";
 import { updateIntradayAll } from "./intradayStore";
 import { fnoJob, marketCheck, researchDue, researchJob } from "./jobs";
+import { quickCheck } from "./updatePositions";
 
 /**
  * While the app is running on your computer, do its automatic work (see jobs.ts) every 2 minutes, so
@@ -12,7 +13,8 @@ import { fnoJob, marketCheck, researchDue, researchJob } from "./jobs";
  * there and the schedule in vercel.json calls /api/cron instead.
  */
 const EVERY_MS = 2 * 60e3;
-const g = globalThis as unknown as { __paperDeskTimer?: ReturnType<typeof setInterval>; __pdHistWarmDay?: string; __pdFnoAt?: number; __pdResearchTry?: { session: string; at: number; n: number } };
+const QUICK_MS = 15e3; // between those, only look whether a price has reached an entry, stop or target
+const g = globalThis as unknown as { __paperDeskTimer?: ReturnType<typeof setInterval>; __pdQuick?: ReturnType<typeof setInterval>; __pdQuickBusy?: boolean; __pdHistWarmDay?: string; __pdFnoAt?: number; __pdResearchTry?: { session: string; at: number; n: number } };
 const say = (what: string) => (e: unknown) => console.error(`[paper-desk] ${what} failed:`, e instanceof Error ? e.message : e);
 
 async function tick() {
@@ -49,7 +51,16 @@ async function tick() {
   for (const line of await marketCheck()) if (!line.startsWith("Market closed")) console.log(`[paper-desk] ${line}`);
 }
 
+async function quick() {
+  if (g.__pdQuickBusy) return;
+  g.__pdQuickBusy = true;
+  try { const s = await quickCheck(); if (s) console.log(`[paper-desk] ${s}`); } finally { g.__pdQuickBusy = false; }
+}
+
 // Replace any timer left by an earlier copy of this module, so the newest code is the one running.
 if (g.__paperDeskTimer) clearInterval(g.__paperDeskTimer);
 g.__paperDeskTimer = setInterval(() => { tick().catch(say("background check")); }, EVERY_MS);
+if (g.__pdQuick) clearInterval(g.__pdQuick);
+g.__pdQuickBusy = false;
+g.__pdQuick = setInterval(() => { quick().catch(say("quick price check")); }, QUICK_MS);
 setTimeout(() => { tick().catch(say("background check")); }, 5000);

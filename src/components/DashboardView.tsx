@@ -2,6 +2,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import IntradayPanel from "@/components/IntradayPanel";
+import LiveChartPanel from "@/components/LiveChartPanel";
 import MorningNotePanel from "@/components/MorningNotePanel";
 import { Spinner, Tile, api } from "@/components/ui";
 import { addDays, niceDate, todayIST } from "@/lib/dates";
@@ -82,6 +83,7 @@ export default function DashboardView() {
 
       <MorningNotePanel />
 
+      <LiveChartPanel />
       <IntradayPanel />
 
       <div className="tiles">

@@ -10,7 +10,7 @@ import { CHART_RULES, chartCheck } from "./deskChart";
 import { deskNews } from "./deskNews";
 import { deskLessons } from "./deskStats";
 import { activeLessons, lessonsPrompt, provenLessons } from "./lessons";
-import { fundamentals, history, intradayBars, snapshots } from "./market";
+import { fundamentals, history, intradayBars, quotes, snapshots } from "./market";
 import { liveTape, tapeAllows, type Tape } from "./marketRules";
 import { mutate, read, type DB } from "./store";
 import { istStamp, pnl } from "./trades";
@@ -120,6 +120,19 @@ export function validate(p: { side: string; entry: number; stop: number; target:
   if (risk > s.atr * 0.9) return "stop too wide for intraday (over 0.9× ATR)";
   if (Math.abs(p.target - p.entry) / risk < 1.3) return "reward under 1.3× the risk";
   return null;
+}
+
+/**
+ * The scan and the AI take up to a minute, so look at the price again before placing. Filling at the
+ * scan's price would pretend the order was placed earlier than it was. Returns the price to use, or
+ * why the trade is off.
+ */
+export function priceNow(p: { side: "Long" | "Short"; entry: number; stop: number; target: number }, q: { price: number | null; time: string | null } | undefined, now = Date.now()): { price: number } | { off: string } {
+  if (q?.price == null || !q.time || now - Date.parse(q.time) > 3 * 60e3) return { off: "no fresh price at the moment of ordering" };
+  const long = p.side === "Long";
+  if (long ? q.price <= p.stop : q.price >= p.stop) return { off: `price reached the stop (₹${r2(q.price)}) while deciding` };
+  if (long ? q.price >= p.target : q.price <= p.target) return { off: `price reached the target (₹${r2(q.price)}) while deciding` };
+  return { price: q.price };
 }
 
 /** No new longs while Nifty 50 is down more than this (%). */
@@ -285,6 +298,9 @@ Return JSON: {"note":"one or two sentences on today's market and why you picked 
   const orders: Trade[] = [];
   const cap = db.settings.capital;
   const riskRs = (cap * (db.settings.intradayRiskPct ?? 0.5)) / 100;
+  const names = [...new Set(raw.map((p) => `${p.ticker.toUpperCase().replace(/\.NS$/, "")}.NS`))];
+  const fresh = new Map((await quotes(names).catch(() => quotes(names)).catch(() => [])).map((q) => [q.symbol, q]));
+  const placed = istStamp();
   for (const p of raw) {
     if (orders.length >= max) break;
     const ticker = p.ticker.toUpperCase().replace(/\.NS$/, "");
@@ -296,6 +312,10 @@ Return JSON: {"note":"one or two sentences on today's market and why you picked 
       : !tapeAllows(tape, side) ? `against the market, which is ${tape} right now`
       : niftyBlocks(side, nifty?.pct ?? null) ?? validate(p, s, now.slice(11));
     if (why) { picks.push({ ...pick, skipped: why }); continue; }
+    const live = priceNow(pick, fresh.get(`${ticker}.NS`));
+    const late = "off" in live ? live.off : validate(p, { ...s!, last: live.price }, placed.slice(11));
+    if ("off" in live || late) { picks.push({ ...pick, skipped: late! }); continue; }
+    const px = live.price;
     // Size by intraday risk, and never more than half the capital in one intraday position.
     const qty = Math.max(1, Math.min(Math.floor(riskRs / Math.abs(pick.entry - pick.stop)), Math.floor((cap * 0.5) / pick.entry)));
     // Charges must leave most of the reward: skip setups where they would eat over a quarter of it.
@@ -303,19 +323,19 @@ Return JSON: {"note":"one or two sentences on today's market and why you picked 
     const cost = tradeCharges({ qty, horizon: "intraday", entry: pick.entry, target: pick.target }, pick.entry, pick.target).total;
     if (cost > reward * 0.25) { picks.push({ ...pick, skipped: `charges ₹${cost.toFixed(0)} would eat ${Math.round((cost / reward) * 100)}% of the ₹${reward.toFixed(0)} reward` }); continue; }
     if (reward - cost < MIN_NET_TARGET) { picks.push({ ...pick, skipped: `would make only ₹${(reward - cost).toFixed(0)} after charges at its target (minimum ₹${MIN_NET_TARGET})` }); continue; }
-    const fillsNow = Math.abs(pick.entry - s!.last) / s!.last <= 0.001;
+    const fillsNow = Math.abs(pick.entry - px) / px <= 0.001;
     const t: Trade = {
       id: randomUUID(), ticker, symbol: `${ticker}.NS`, name: ticker, exchange: "NSE", horizon: "intraday",
       sector: sectorOf.get(ticker) || undefined,
-      openedOn: today, openedAt: now, entry: pick.entry, stop: pick.stop, target: pick.target, qty,
+      openedOn: today, openedAt: placed, entry: pick.entry, stop: pick.stop, target: pick.target, qty,
       status: fillsNow ? "open" : "pending",
-      ...(fillsNow ? { fillPrice: r2(s!.last), filledOn: today, filledAt: now } : { trigger: pick.entry < s!.last ? "below" : "above", expiresOn: today }),
+      ...(fillsNow ? { fillPrice: r2(px), filledOn: today, filledAt: placed } : { trigger: pick.entry < px ? "below" : "above", expiresOn: today }),
       bias: side === "Long" ? "Bullish" : "Bearish",
       scores: { technical: Math.round(Math.min(100, s!.score * 10)), fundamental: null, moneyFlow: null },
       desk: { by: byRules ? "Rules" : "AI", niftyPct: nifty ? r2(nifty.pct) : null, tape, news: !!news.byStock.get(ticker)?.length },
       thesis: `Intraday desk ${now.slice(11)}: ${pick.rationale}`,
       signals: { technical: [{ label: "Intraday snapshot", value: s!.summary, signal: side === "Long" ? "Bullish" : "Bearish" }, ...(charts.get(ticker) ? [{ label: "Chart check", value: charts.get(ticker)!, signal: "Neutral" as const }] : [])], fundamental: (news.byStock.get(ticker) ?? []).map((value) => ({ label: "News", value, signal: "Neutral" })), moneyFlow: [] },
-      lastPrice: s!.last, lastChecked: now,
+      lastPrice: px, lastChecked: placed,
     };
     orders.push(t);
     busy.add(ticker);
