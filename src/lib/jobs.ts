@@ -1,6 +1,7 @@
 import "server-only";
 import { checkAlerts } from "./alerts";
 import { istNow, isTradingDay, marketOpen } from "./dates";
+import { followRecord } from "./deskRecord";
 import { autoFno, updateFno } from "./fnoDesk";
 import { lastFinalSession } from "./historyStore";
 import { errMessage } from "./http";
@@ -71,9 +72,10 @@ export async function marketCheck(): Promise<string[]> {
       const db = await read();
       const last = db.intraday[day]?.ranAt.slice(11);
       const lastMins = last ? +last.slice(0, 2) * 60 + +last.slice(3, 5) : -1;
-      const due = !db.intraday[day] || (mins - lastMins >= 20 && intradaySlots(db, day).free > 0);
+      const due = !db.intraday[day] || (mins - lastMins >= 20 && (db.settings.intradayRecord === true || intradaySlots(db, day).free > 0));
       if (!db.settings.intradayAuto || !due) return null;
       const r = await runIntradayDesk(true);
+      if (db.settings.intradayRecord) return `intraday desk ${r.ranAt}: picks recorded, nothing placed (${r.by})`;
       return `intraday desk ${r.ranAt}: ${r.picks.filter((p) => p.tradeId).length} orders placed from ${r.scanned.length} stocks (${r.by})`;
     }));
   }
@@ -83,6 +85,7 @@ export async function marketCheck(): Promise<string[]> {
     return `price check ${r.at} IST: ${r.updated} checked, ${r.filled} filled, ${r.closed} closed, ${r.expired} expired (${r.source})`;
   });
   await attempt("Old orders", () => dropStaleOrders(day, mins));
+  await attempt("Recorded picks", () => followRecord());
   return log;
 }
 

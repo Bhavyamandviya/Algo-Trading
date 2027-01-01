@@ -1,5 +1,6 @@
 "use client";
 import { useCallback, useEffect, useState } from "react";
+import DeskRecordPanel from "@/components/DeskRecordPanel";
 import { Pill, Spinner, api } from "@/components/ui";
 import { niceDate } from "@/lib/dates";
 import { deskRows } from "@/lib/deskStats";
@@ -7,7 +8,7 @@ import { fmt, rupees, tone } from "@/lib/format";
 import { pnl } from "@/lib/trades";
 import type { IntradayDay, Trade } from "@/lib/types";
 
-interface Data { today: IntradayDay | null; days: IntradayDay[]; settings: { intradayAuto: boolean; intradayRiskPct: number; intradayMax: number; intradayPerDay: number; capital: number } }
+interface Data { today: IntradayDay | null; days: IntradayDay[]; settings: { intradayAuto: boolean; intradayRecord: boolean; intradayRiskPct: number; intradayMax: number; intradayPerDay: number; capital: number } }
 
 function status(t: Trade | undefined) {
   if (!t) return { label: "—", p: null as number | null };
@@ -32,12 +33,13 @@ export default function IntradayPanel() {
     return () => clearInterval(t);
   }, [load]);
 
+  const recording = d?.settings.intradayRecord === true;
   async function runNow() {
     setBusy(true);
     setMsg({ text: "Scanning 5-minute prices and picking setups. Up to a minute…" });
     try {
       const r = await api<IntradayDay>("/api/intraday", { method: "POST" });
-      setMsg({ text: `Placed ${r.picks.filter((p) => p.tradeId).length} paper order(s) from ${r.scanned.length} stocks scanned.` });
+      setMsg({ text: recording ? "Scan finished. Picks are saved below; nothing was placed." : `Placed ${r.picks.filter((p) => p.tradeId).length} paper order(s) from ${r.scanned.length} stocks scanned.` });
       await load();
     } catch (e) {
       setMsg({ text: (e as Error).message, err: true });
@@ -66,7 +68,7 @@ export default function IntradayPanel() {
 
   return (
     <section className="panel">
-      <h2>Today&apos;s intraday desk <span className="meta">stocks, paper only · {d.settings.intradayAuto ? "runs by itself from 9:15 AM, then every 20 min while a slot is free" : "manual"}</span></h2>
+      <h2>Today&apos;s intraday desk <span className="meta">{recording ? "recording picks, placing no trades" : "stocks, paper only"} · {d.settings.intradayAuto ? `runs by itself from 9:15 AM, then every 20 min${recording ? "" : " while a slot is free"}` : "manual"}</span></h2>
       <div className="row" style={{ marginBottom: 10 }}>
         <button className="primary" type="button" onClick={runNow} disabled={busy}>{today ? "Scan again now" : "Run intraday scan now"}</button>
         <span className={`meta ${msg.err ? "err" : ""}`}>{busy && <Spinner />}{msg.text}</span>
@@ -92,9 +94,11 @@ export default function IntradayPanel() {
                 );
               })}</tbody>
             </table></div>
-          ) : <p className="empty">No setups today. Sitting out is a valid trade.</p>}
+          ) : <p className="empty">{recording ? "No trades placed today." : "No setups today. Sitting out is a valid trade."}</p>}
         </>
       ) : <p className="empty">Today&apos;s scan hasn&apos;t run yet. {d.settings.intradayAuto ? "It runs by itself from 9:15 AM on trading days while the app or its Vercel schedule is running, or press the button." : "Press the button during market hours."}</p>}
+
+      {recording && <DeskRecordPanel stamp={today?.ranAt ?? ""} />}
 
       {history.length > 0 && (
         <>
@@ -121,6 +125,7 @@ export default function IntradayPanel() {
 
       <div className="row" style={{ marginTop: 14 }}>
         <label className="row" style={{ gap: 6 }}><input type="checkbox" id="intraAuto" checked={d.settings.intradayAuto} onChange={(e) => save({ intradayAuto: e.target.checked })} /> Run by itself each trading day</label>
+        <label className="row" style={{ gap: 6 }}><input type="checkbox" id="intraRecord" checked={recording} onChange={(e) => save({ intradayRecord: e.target.checked })} /> Record picks only, place no trades</label>
         <label htmlFor="intraRisk">Risk per intraday trade %</label>
         <input id="intraRisk" type="number" min={0.1} max={10} step={0.1} style={{ width: 70 }} defaultValue={d.settings.intradayRiskPct} onBlur={(e) => +e.target.value !== d.settings.intradayRiskPct && save({ intradayRiskPct: +e.target.value })} />
         <label htmlFor="intraMax">Max open at once</label>

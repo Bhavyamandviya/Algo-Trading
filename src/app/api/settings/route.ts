@@ -22,6 +22,7 @@ export async function PUT(req: Request) {
     if (typeof b.fnoAuto === "boolean") db.settings.fnoAuto = b.fnoAuto;
     if (typeof b.alertEmail === "boolean") db.settings.alertEmail = b.alertEmail;
     if (typeof b.intradayAuto === "boolean") db.settings.intradayAuto = b.intradayAuto;
+    if (typeof b.intradayRecord === "boolean") db.settings.intradayRecord = b.intradayRecord;
     if (b.intradayRiskPct != null) db.settings.intradayRiskPct = b.intradayRiskPct;
     if (b.intradayMax != null) db.settings.intradayMax = b.intradayMax;
     if (b.intradayPerDay != null) db.settings.intradayPerDay = b.intradayPerDay;

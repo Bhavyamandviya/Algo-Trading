@@ -9,11 +9,11 @@ export const maxDuration = 300;
 export async function GET() {
   const db = await read();
   const days = Object.values(db.intraday).sort((a, b) => b.date.localeCompare(a.date)).slice(0, 10);
-  const { intradayAuto, intradayRiskPct, intradayMax, intradayPerDay, capital } = db.settings;
-  return ok({ today: db.intraday[todayIST()] ?? null, days, settings: { intradayAuto, intradayRiskPct, intradayMax, intradayPerDay, capital } });
+  const { intradayAuto, intradayRecord, intradayRiskPct, intradayMax, intradayPerDay, capital } = db.settings;
+  return ok({ today: db.intraday[todayIST()] ?? null, days, settings: { intradayAuto, intradayRecord: intradayRecord === true, intradayRiskPct, intradayMax, intradayPerDay, capital } });
 }
 
-/** Run today's scan now (again, if it already ran) and place the paper orders. */
+/** Run today's scan now (again, if it already ran) and place the paper orders, or only save the picks in record-only mode. */
 export async function POST() {
   try {
     const r = await withLock("desk", 290, () => runIntradayDesk(true));

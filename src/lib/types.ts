@@ -253,6 +253,8 @@ export interface Settings {
   intradayAuto: boolean;
   /** Risk per intraday trade, % of capital (separate from swing trades). */
   intradayRiskPct: number;
+  /** Save the desk's intraday picks and follow them without placing any trade (see deskScore.ts). */
+  intradayRecord?: boolean;
   /** Most intraday trades open (or waiting to fill) at once. */
   intradayMax: number;
   /** Most intraday trades in one day. */
@@ -344,6 +346,25 @@ export interface IntradayPick {
   /** Time (IST) of the scan that made this pick. */
   at?: string;
 }
+
+/** An intraday pick that was saved and followed, never traded (see deskScore.ts). */
+export interface RecordedPick {
+  id: string; arm: "ai" | "rule" | "random"; date: string;
+  /** When it was saved, "YYYY-MM-DD HH:mm" IST. */
+  at: string;
+  ticker: string; side: "Long" | "Short"; entry: number; stop: number; target: number; qty: number;
+  why: string;
+  /** The AI model, for AI picks. */
+  by?: string;
+  /** Set if the price still had to reach the entry. */
+  trigger?: "above" | "below";
+  status: "waiting" | "open" | "done" | "unfilled";
+  fill?: number; filledAt?: string; last?: number; exit?: number; exitReason?: string;
+  /** Result in ₹ after charges and slippage, and as a multiple of the planned risk. */
+  net?: number; r?: number;
+}
+
+export interface DeskRecord { days: string[]; picks: RecordedPick[] }
 
 export interface IntradayDay {
   date: string;
